@@ -1128,11 +1128,10 @@ fn exec_output(bytes: &[u8], wsl_list: bool) -> String {
 }
 
 pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, limit: Duration) -> Result<(i32, String, String), String> {
-    use std::io::Read;
     let wsl_host = cfg!(windows) && (command.eq_ignore_ascii_case("wsl.exe") || command.eq_ignore_ascii_case("wsl"));
     // The core may have no `hc` link beside it (a Windows zip has only herdr-core.exe).
     let program = if command == "hc" { crate::core_bin::path() } else { PathBuf::from(command) };
-    let mut cmd = if wsl_host {
+    let cmd = if wsl_host {
         wsl_host_command(args, cwd.as_deref())?
     } else if crate::wsl::active().is_some() {
         let mut c = crate::wsl::command(program, cwd.as_deref());
@@ -1146,6 +1145,11 @@ pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, 
     // Only distro listings use wsl.exe's legacy UTF-16 output. Guest programs
     // return their own bytes, including legitimate UTF-8 NULs and CRLFs.
     let wsl_list = wsl_host && args.first().is_some_and(|a| a == "--list" || a == "-l");
+    capture_command(cmd, command, wsl_list, limit)
+}
+
+pub(crate) fn capture_command(mut cmd: std::process::Command, command: &str, wsl_list: bool, limit: Duration) -> Result<(i32, String, String), String> {
+    use std::io::Read;
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1685,7 +1689,12 @@ fn module(inst: Instance, copy: u64) -> HostModule {
                 Ok(HostObject::new().field("tag", tag).into())
             })
         });
-    if settings_frame {
+    if inst.name == "frame-remote" {
+        module.async_function("remoteSetup", |a| {
+            if checking() { return Err(HostError::new("Remote setup is unavailable during check")); }
+            Ok(crate::remote::call(a.string(0)?.to_owned(), a.get(1).map(from_host).unwrap_or(Value::Null)))
+        }).declarations(format!("{DECLARATIONS}\nexport function remoteSetup(action: string, options?: unknown): Promise<any>;"))
+    } else if settings_frame {
         module
             .function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options))
             .declarations(settings_frame_declarations())

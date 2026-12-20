@@ -16,7 +16,7 @@ pub const APP_ID: &str = "local.herdport.app";
 pub const SESSION: &str = DIR;
 pub const BIN_DIR: &str = ".local/share/herdport/bin";
 
-fn session(raw: Option<String>) -> String {
+pub fn session(raw: Option<String>) -> String {
     raw.filter(|s| {
         s.starts_with(TEST_PREFIX)
             && s.len() <= 32
