@@ -131,7 +131,7 @@ pub fn endpoints(state: &Path) -> (PathBuf, String) {
         .map(PathBuf::from)
         // Logins without XDG_RUNTIME_DIR (some ssh setups) must still find the core.
         .or_else(|| Some(PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }))).filter(|p| p.is_dir()));
-    (run.map_or_else(|| state.to_path_buf(), |run| run.join("herdr-core")), String::new())
+    (run.map_or_else(|| state.to_path_buf(), |run| run.join(crate::brand::DIR)), String::new())
 }
 
 pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
@@ -736,7 +736,7 @@ pub fn process_exe(pid: u32) -> Option<PathBuf> {
 /// Default user-level install locations (never PATH).
 pub fn default_install_candidates() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME") else { return Vec::new() };
-    let dir = PathBuf::from(home).join(".local/bin");
+    let dir = PathBuf::from(home).join(crate::brand::BIN);
     vec![dir.join("herdr-core"), dir.join("hc")]
 }
 

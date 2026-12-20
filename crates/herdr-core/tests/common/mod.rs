@@ -3,6 +3,7 @@
 pub mod framed;
 pub mod holder;
 
+use herdr_core::brand;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -73,9 +74,16 @@ impl Session {
         });
         let root = test_tmp().join(format!("hc-test-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&root);
-        for dir in ["run", "state", "config"] {
-            std::fs::create_dir_all(root.join(dir)).unwrap();
+        // Keep old fixture paths usable only under this scratch HOME. The real
+        // directories, SSH probe and staged binary all use the production names.
+        for base in ["run", "state", "config"] {
+            let dir = root.join(base);
+            std::fs::create_dir_all(dir.join(brand::DIR)).unwrap();
+            std::os::unix::fs::symlink(brand::DIR, dir.join("herdr-core")).unwrap();
         }
+        let bin = root.join(brand::BIN);
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(&bin, root.join(".local/bin")).unwrap();
         // Sends don't wait for fake agents to settle unless a test asks.
         Session { root, env: vec![("HC_SETTLE_MS".into(), "0".into())], bin: BIN.into() }
     }
@@ -97,7 +105,14 @@ impl Session {
             .env("XDG_RUNTIME_DIR", self.root.join("run"))
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("XDG_CONFIG_HOME", self.root.join("config"))
-            .envs(self.env.iter().cloned());
+            .envs(self.env.iter().map(|(key, value)| {
+                let key = match key.as_str() {
+                    "HC_SOCKET" => brand::SOCKET_ENV,
+                    "HERDR_RELEASES_URL" => brand::RELEASE_ENV,
+                    other => other,
+                };
+                (key, value)
+            }));
         cmd
     }
 
@@ -151,7 +166,7 @@ impl Session {
     }
 
     pub fn socket(&self) -> PathBuf {
-        self.root.join("run/herdr-core/test.sock")
+        self.root.join("run").join(brand::DIR).join("test.sock")
     }
 
     pub fn connect_ok(&self) -> bool {
@@ -257,8 +272,16 @@ fn procs_with(needle: &str) -> Vec<i32> {
 /// `<local root>/down` exists, nothing can be reached. HC_TEST_SSH_DELAY
 /// (seconds) makes every login take that long, like a real one.
 pub fn fake_ssh(local: &Session, hosts: &[(&str, &Session)]) -> (String, String) {
+    // The native Windows SSH mock records a copy, never executes the installer.
+    let releases = local.root.join(brand::RELEASE_DIR).join("core");
+    std::fs::create_dir_all(&releases).unwrap();
+    std::fs::write(releases.join("install.ps1"), "throw 'test fixture'").unwrap();
     let mut cases = String::new();
     for (host, s) in hosts {
+        let exe = s.root.join(brand::BIN).join("herdr-core");
+        if s.bin.is_file() && !exe.exists() {
+            std::os::unix::fs::symlink(&s.bin, exe).unwrap();
+        }
         let r = s.root.display();
         // `<root>/fakebin` first: a test can give a machine its own `uname`.
         let bin_dir = format!("{r}/fakebin:{}", s.bin.parent().unwrap().display());
@@ -317,7 +340,7 @@ pub fn as_parent(s: &Session, parent: &str, args: &[&str]) -> Value {
 
 pub fn named_core(name: &str) -> Session {
     let s = Session::new();
-    let state = s.root.join("state/herdr-core/test");
+    let state = s.root.join("state").join(brand::DIR).join("test");
     std::fs::create_dir_all(&state).unwrap();
     let info = serde_json::json!({"id": herdr_core::platform::random_hex(), "name": name});
     std::fs::write(state.join("core.json"), info.to_string()).unwrap();

@@ -477,7 +477,7 @@ pub const MAX_SOCKET_PATH: usize = 256;
 pub fn endpoints(_state: &Path) -> (PathBuf, String) {
     let user: String =
         std::env::var("USERNAME").unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    (PathBuf::from(r"\\.\pipe\"), format!("herdr-core-{user}-"))
+    (PathBuf::from(r"\\.\pipe\"), format!("{}-{user}-", crate::brand::DIR))
 }
 
 pub(crate) fn open_secret_temp(path: &Path) -> io::Result<File> {
@@ -626,7 +626,7 @@ pub fn process_exe(pid: u32) -> Option<PathBuf> {
 /// Default user-level install locations (never PATH).
 pub fn default_install_candidates() -> Vec<PathBuf> {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else { return Vec::new() };
-    let dir = PathBuf::from(local).join(r"Programs\herdr-core");
+    let dir = PathBuf::from(local).join(crate::brand::WINDOWS_DIR);
     vec![dir.join("herdr-core.exe"), dir.join("hc.exe")]
 }
 

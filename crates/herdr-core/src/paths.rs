@@ -18,19 +18,19 @@ fn xdg(var: &str, fallback: PathBuf) -> PathBuf {
 }
 
 pub(crate) fn config_path(config_home: PathBuf) -> PathBuf {
-    xdg("XDG_CONFIG_HOME", config_home).join("herdr-core").join("config.toml")
+    xdg("XDG_CONFIG_HOME", config_home).join(crate::brand::DIR).join("config.toml")
 }
 
 impl Paths {
     pub fn from_env() -> Result<Paths, RpcError> {
         let session = session(std::env::var("HC_SESSION").ok())?;
         let (state_home, config_home) = crate::platform::data_dirs();
-        let state = xdg("XDG_STATE_HOME", state_home).join("herdr-core").join(&session);
+        let state = xdg("XDG_STATE_HOME", state_home).join(crate::brand::DIR).join(&session);
         let config = config_path(config_home);
         // Where sockets go (Windows: the named pipe namespace), and their name prefix.
         let (run, prefix) = crate::platform::endpoints(&state);
-        // HC_SOCKET, else `socket` in config, else the runtime dir. The holder sits beside it.
-        let chosen = std::env::var_os("HC_SOCKET")
+        // The private socket override, else `socket` in config, else the runtime dir. The holder sits beside it.
+        let chosen = std::env::var_os(crate::brand::SOCKET_ENV)
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| crate::config::load(&config).ok()?.socket.map(PathBuf::from));
@@ -112,7 +112,7 @@ pub(crate) fn session_name() -> Result<String, RpcError> {
 /// dropped (cmd's `set X=a & ...` keeps the one before `&`); characters a
 /// path can't hold are refused.
 fn session(raw: Option<String>) -> Result<String, RpcError> {
-    let name = raw.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("default");
+    let name = raw.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(crate::brand::SESSION);
     if name == "." || name == ".." || name.chars().any(|c| c.is_control() || r#"/\:*?"<>|"#.contains(c)) {
         return Err(RpcError::new(
             "usage",
@@ -143,8 +143,8 @@ mod tests {
     fn a_session_name_is_trimmed_and_must_fit_in_a_path() {
         let s = |raw: Option<&str>| super::session(raw.map(Into::into)).ok();
         assert_eq!(s(Some("smoke ")).as_deref(), Some("smoke"), "cmd's set keeps the space");
-        assert_eq!(s(None).as_deref(), Some("default"));
-        assert_eq!(s(Some("  ")).as_deref(), Some("default"));
+        assert_eq!(s(None).as_deref(), Some(crate::brand::SESSION));
+        assert_eq!(s(Some("  ")).as_deref(), Some(crate::brand::SESSION));
         assert_eq!(s(Some("MyTest")).as_deref(), Some("MyTest"), "names that worked keep working");
         for bad in ["a/b", r"a\b", "a:b", "..", "a\tb"] {
             assert_eq!(s(Some(bad)), None, "{bad:?}");
