@@ -48,11 +48,38 @@ struct Progress {
     #[serde(skip)]
     allow_relay: bool,
     #[serde(skip)]
+    started: Instant,
+    #[serde(skip)]
     last_sample: Instant,
     #[serde(skip)]
     last_bytes: u64,
     #[serde(skip)]
     checked: Instant,
+}
+
+fn bytes_per_second(bytes: u64, elapsed: Duration) -> u64 {
+    if bytes == 0 || elapsed.is_zero() {
+        return 0;
+    }
+    ((bytes as f64 / elapsed.as_secs_f64()).round() as u64).max(1)
+}
+
+impl Progress {
+    fn sample(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.last_sample);
+        match self.phase {
+            // Effective throughput from the start of copying until the last rename.
+            // Queueing, connection setup, enumeration and relay prompts are excluded.
+            Phase::Done => self.speed = bytes_per_second(self.bytes, now.saturating_duration_since(self.started)),
+            Phase::Running if elapsed >= Duration::from_millis(300) => {
+                self.speed = bytes_per_second(self.bytes - self.last_bytes, elapsed);
+                self.last_bytes = self.bytes;
+                self.last_sample = now;
+            }
+            Phase::Running => (),
+            _ => self.speed = 0,
+        }
+    }
 }
 
 pub struct Job {
@@ -81,6 +108,7 @@ impl Job {
             error: None,
             cancelling: false,
             allow_relay: spec.allow_relay,
+            started: now,
             last_sample: now,
             last_bytes: 0,
             checked: now,
@@ -100,12 +128,15 @@ impl Job {
         if matches!(p.route, Route::Derp | Route::PeerRelay) && !p.allow_relay {
             p.phase = Phase::Relay;
             p.speed = 0;
+            let paused = Instant::now();
             while !p.allow_relay && !p.cancelling {
                 p = self.resume.wait(p).unwrap_or_else(|e| e.into_inner());
             }
+            let resumed = Instant::now();
+            p.started += resumed.duration_since(paused);
             p.phase = previous;
             p.last_bytes = p.bytes;
-            p.last_sample = Instant::now();
+            p.last_sample = resumed;
         }
         p.checked = Instant::now();
         ensure!(!p.cancelling, "Cancelled");
@@ -133,7 +164,8 @@ impl Job {
         p.items = items;
         p.total = total;
         p.phase = Phase::Running;
-        p.last_sample = Instant::now();
+        p.started = Instant::now();
+        p.last_sample = p.started;
     }
 
     pub fn item(&self, path: &str) -> Result<()> {
@@ -146,12 +178,7 @@ impl Job {
         self.check()?;
         let mut p = self.state();
         p.bytes += n;
-        let elapsed = p.last_sample.elapsed();
-        if elapsed >= Duration::from_millis(300) {
-            p.speed = ((p.bytes - p.last_bytes) as f64 / elapsed.as_secs_f64()) as u64;
-            p.last_bytes = p.bytes;
-            p.last_sample = Instant::now();
-        }
+        p.sample(Instant::now());
         Ok(())
     }
 
@@ -185,7 +212,7 @@ impl Job {
             p.phase = Phase::Done;
             p.current.clear();
         }
-        p.speed = 0;
+        p.sample(Instant::now());
         p.cancelling = false;
     }
 }
@@ -248,7 +275,22 @@ pub fn handle(action: &str, data: Value) -> Result<Value> {
     let mut q = queue();
     match action {
         "start" => return enqueue(&mut q, serde_json::from_value(data)?),
-        "jobs" => return Ok(Value::Array(q.list.iter().map(|j| json!(&*j.state())).collect())),
+        "jobs" => {
+            let now = Instant::now();
+            return Ok(Value::Array(
+                q.list
+                    .iter()
+                    .map(|j| {
+                        let mut p = j.state();
+                        // Sample a stalled connection too, so a stale peak is not left on screen.
+                        if p.phase == Phase::Running {
+                            p.sample(now);
+                        }
+                        json!(&*p)
+                    })
+                    .collect(),
+            ));
+        }
         "clear" => q.list.retain(|j| !j.state().phase.finished()),
         _ => {
             let id = data["id"].as_u64().context("Choose a task")?;
@@ -279,4 +321,34 @@ pub fn handle(action: &str, data: Value) -> Result<Value> {
         }
     }
     Ok(json!({"ok":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_speed_reflects_idle_periods_then_becomes_an_average() {
+        let spec = serde_json::from_value(json!({
+            "endpoint":{"peer":"machine","ip":"100.70.1.2","port":22,"user":"dev","private_key":true},
+            "sources":["/folder"],"destination":"/tmp","direction":"upload","conflict":"skip"
+        }))
+        .unwrap();
+        let job = Job::new(1, spec);
+        job.begin(1, 4096);
+        let mut state = job.state();
+        let start = state.started;
+        state.bytes = 1024;
+        state.sample(start + Duration::from_millis(500));
+        assert_eq!(state.speed, 2048);
+        state.sample(start + Duration::from_secs(1));
+        assert_eq!(state.speed, 0);
+        state.bytes = 4096;
+        state.sample(start + Duration::from_millis(1500));
+        assert_eq!(state.speed, 6144);
+        state.phase = Phase::Done;
+        state.sample(start + Duration::from_secs(2));
+        assert_eq!(state.speed, 2048);
+        assert_eq!(bytes_per_second(0, Duration::from_secs(1)), 0);
+    }
 }

@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { bytes, modified, finished, routeName, relayed, regular, percent, basename, rowIndex } from "./model.js";
+import { bytes, speedLabel, modified, finished, routeName, relayed, regular, percent, basename, rowIndex } from "./model.js";
 
 const icon = (name, size = 15) => svg((name === "transfer" ? "frame/transfer/" :
   name === "refresh" ? "frame/settings/" : "mods/workspace-chrome/") + name + ".svg").size(size).flex_none();
@@ -223,9 +223,10 @@ function task(v, t, job, narrow) {
     !job.cancelling && (cx => v.command(command, job.id, cx)), style);
   const done = finished(job.phase);
   const status = job.cancelling ? "Cancelling…" : labels[job.phase];
+  const speed = speedLabel(job);
   const subtitle = job.error || (job.phase === "relay" ? "Tailscale is relaying this connection. Continue at reduced speed?" :
     (job.phase === "running" ? basename(job.current) + "  ·  " : "") + bytes(job.bytes) + " / " + bytes(job.total) +
-    (job.speed ? "  ·  " + bytes(job.speed) + "/s" : "") + (job.skipped ? "  ·  " + job.skipped + " skipped" : ""));
+    (job.skipped ? "  ·  " + job.skipped + " skipped" : ""));
   const pct = percent(job);
   return line(10).w_full().flex_none().px(4).py(6)
     .child(icon(job.phase === "done" ? "circle-check" : "transfer", 16).text_color(job.phase === "done" ? t.ansi2 : t.muted))
@@ -235,6 +236,7 @@ function task(v, t, job, narrow) {
           .child((job.direction === "upload" ? "↑ " : "↓ ") + job.name + "  ·  " + job.machine))
         .child(text(t, status, 11.5).flex_none()))
       .child(text(t, subtitle, 11.5).text_color(job.error ? t.ansi1 : t.muted).tooltip(subtitle)))
+    .when(Boolean(speed), el => el.child(text(t, speed, 12).flex_none().font_medium().text_color(t.foreground)))
     .when(!narrow && !done, el => el.child(route(t, job.route)))
     .when(job.phase === "running", el => el
       .child(div().w(narrow ? 50 : 112).h(5).rounded(4).bg(t.border)

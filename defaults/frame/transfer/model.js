@@ -16,6 +16,12 @@ export function bytes(n) {
   return n.toFixed(n < 10 ? 1 : 0) + " " + units[i];
 }
 
+export function speedLabel(job) {
+  if (job.phase === "running") return bytes(job.speed) + "/s";
+  if (job.phase === "done" && job.bytes > 0) return "Avg " + bytes(job.speed) + "/s";
+  return "";
+}
+
 export function modified(sec) {
   if (sec == null) return "—";
   const d = new Date(sec * 1000);

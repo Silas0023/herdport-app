@@ -201,3 +201,23 @@ test("the newest path wins and running tasks never display a completed percentag
   expect(model.relayed("unknown")).toBe(false);
   expect(model.relayed("direct")).toBe(false);
 });
+
+test("the task row always shows live throughput and keeps the average on completion", () => {
+  expect(model.speedLabel({ phase: "running", speed: 0 })).toBe("0 B/s");
+  expect(model.speedLabel({ phase: "running", speed: 3072 })).toBe("3.0 KiB/s");
+  expect(model.speedLabel({ phase: "done", bytes: 16777216, speed: 8388608 })).toBe("Avg 8.0 MiB/s");
+  expect(model.speedLabel({ phase: "done", bytes: 0, speed: 0 })).toBe("");
+});
+
+test("the first folder is the native host home and reopening uses the last successful location", async () => {
+  const { v, cx, settle, calls, saved } = setup();
+  await settle();
+  expect(calls.find(([op]) => op === "list")[1].location).toEqual({ side: "local", path: "" });
+  v.load(v.local, "F:\\last", cx);
+  await settle();
+  expect(saved["transfer.local"]).toBe("F:\\last");
+  const another = new v.constructor();
+  another.init(null, cx);
+  await settle();
+  expect(another.local.path).toBe("F:\\last");
+});
