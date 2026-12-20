@@ -77,8 +77,8 @@ pub struct Setup {
 pub fn open(need: Need, requests: async_channel::Receiver<Request>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(620.0), px(460.0)), cx))),
-        titlebar: Some(TitlebarOptions { title: Some("Herdr".into()), ..Default::default() }),
-        app_id: Some("herdr-app".into()),
+        titlebar: Some(TitlebarOptions { title: Some(crate::brand::DISPLAY.into()), ..Default::default() }),
+        app_id: Some(crate::brand::APP_ID.into()),
         ..Default::default()
     };
     let icon = Arc::new(Image::from_bytes(ImageFormat::Png, ICON.to_vec()));
@@ -264,6 +264,7 @@ impl Render for Setup {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = matches!(self.state, State::Busy(_));
         let (title, body, foot) = self.words();
+        let (title, body, foot) = (crate::brand::display(&title), crate::brand::display(&body), crate::brand::display(&foot));
         let wsl = crate::wsl::active().is_some();
         let actions = match &self.need {
             Need::Install => div()

@@ -61,11 +61,9 @@ pub fn note_fonts(cx: &gpui::App) {
     *FONTS.lock().unwrap() = names;
 }
 
-/// The app's home: `$HERDR_APP_HOME` (tests, experiments), else
-/// `$XDG_CONFIG_HOME/herdr-app`, else `~/.config/herdr-app`, on every OS.
+/// The profile stays on the desktop host, including when the core runs inside WSL.
 pub fn app_dir() -> PathBuf {
-    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    env("HERDR_APP_HOME").unwrap_or_else(|| env("XDG_CONFIG_HOME").unwrap_or_else(|| os_home().join(".config")).join("herdr-app"))
+    crate::brand::app_home(os_home)
 }
 
 pub fn mods_dir() -> PathBuf {
@@ -100,7 +98,7 @@ pub fn write_workspace() -> std::io::Result<()> {
         }
     }
     std::fs::create_dir_all(mods_dir())?;
-    write_if_changed(&dir.join("AGENTS.md"), AGENTS_MD)?;
+    write_if_changed(&dir.join("AGENTS.md"), &crate::brand::display(AGENTS_MD))?;
     // Agents read AGENTS.md now; the pointer file we used to write goes (only ours).
     if std::fs::read_to_string(dir.join("CLAUDE.md")).is_ok_and(|s| s == "@AGENTS.md\n") {
         let _ = std::fs::remove_file(dir.join("CLAUDE.md"));

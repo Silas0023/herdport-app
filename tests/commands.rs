@@ -1,5 +1,16 @@
 use std::process::Command;
 
+#[allow(dead_code)]
+#[path = "../src/brand.rs"]
+mod brand;
+
+fn test_app(home: &std::path::Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_herdr-app"));
+    command.env(brand::HOME, home)
+        .env(brand::SESSION_ENV, format!("{}cli-{}", brand::TEST_PREFIX, std::process::id()));
+    command
+}
+
 #[test]
 #[ignore = "requires a native desktop; run cargo test --test commands check_keeps_shared_state_transient -- --ignored"]
 fn check_keeps_shared_state_transient() {
@@ -23,10 +34,8 @@ export default class Probe extends View {
     let path = home.join("shared.json");
     for original in [Some("{\"sentinel\":true}"), Some("broken json"), None] {
         if let Some(text) = original { std::fs::write(&path, text).unwrap(); }
-        let output = Command::new(env!("CARGO_BIN_EXE_herdr-app"))
+        let output = test_app(&home)
             .arg("check").arg(&module)
-            .env("HERDR_APP_HOME", &home)
-            .env("HC_SESSION", format!("check-shared-{}", std::process::id()))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("APPDATA", root.join("appdata"))
@@ -61,9 +70,9 @@ export default class Probe extends View {
   render() { return div(); }
 }
 "#).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-app"))
-        .arg("check").arg(&module).env("HERDR_APP_HOME", &home)
-        .env("HC_SESSION", format!("check-wsl-{}", std::process::id())).output().unwrap();
+    let output = test_app(&home)
+        .arg("check").arg(&module)
+        .output().unwrap();
     std::fs::remove_dir_all(root).unwrap();
     assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 }
@@ -77,9 +86,9 @@ fn check_rejects_wsl(distro: &str) -> String {
     std::fs::write(home.join("settings.json"), serde_json::json!({ "wsl": distro }).to_string()).unwrap();
     // This link-only mod would pass without a desktop if the checker ignored discovery failure.
     std::fs::write(module.join("link.js"), "export function handleLink() { return false; }").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-app"))
-        .arg("check").arg(module).env("HERDR_APP_HOME", &home)
-        .env("HC_SESSION", format!("check-rejected-{}", std::process::id())).output().unwrap();
+    let output = test_app(&home)
+        .arg("check").arg(module)
+        .output().unwrap();
     std::fs::remove_dir_all(home).unwrap();
     assert!(!output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     String::from_utf8(output.stderr).unwrap()
@@ -107,9 +116,8 @@ fn commands_need_no_window_or_app_home() {
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
     ));
-    let output = Command::new(env!("CARGO_BIN_EXE_herdr-app"))
+    let output = test_app(&home)
         .arg("commands")
-        .env("HERDR_APP_HOME", &home)
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

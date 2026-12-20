@@ -28,7 +28,7 @@ fn reply_timeout(cmd: &Value) -> Duration {
 }
 
 fn socket() -> PathBuf {
-    mods::app_dir().join("herdr-app.sock")
+    mods::app_dir().join(crate::brand::CONTROL)
 }
 
 /// Serves the socket for this window. A live socket means another window owns this home.

@@ -386,6 +386,7 @@ try {
     $lock.Dispose()
 }
 "#;
+    let script = crate::brand::display(script);
     let script = base64::engine::general_purpose::STANDARD
         .encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
     if let Err(error) = crate::spawn::command("powershell.exe")
