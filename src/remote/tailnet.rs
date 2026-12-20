@@ -11,6 +11,7 @@ pub(crate) struct Peer {
     pub name: String,
     pub os: String,
     pub online: bool,
+    pub possible_app: bool,
     pub ip: IpAddr,
     pub route: Route,
 }
@@ -50,26 +51,29 @@ fn route(p: &Value) -> Route {
     }
 }
 
+fn addresses(v: &Value) -> impl Iterator<Item = IpAddr> + '_ {
+    v["TailscaleIPs"].as_array().into_iter().flatten().filter_map(|s| s.as_str()?.parse().ok())
+}
+
 fn parse(status: &Value) -> Result<Vec<Peer>> {
     ensure!(status["BackendState"] == "Running", "Tailscale is not connected. Sign in on this computer and refresh.");
     let mut list = Vec::new();
+    let local = &status["Self"];
+    let ours: Vec<_> = addresses(local).chain(addresses(status)).collect();
     let peers = &status["Peer"];
     if peers.is_null() {
         return Ok(list);
     }
     for p in peers.as_object().context("Unexpected JSON from Tailscale")?.values() {
         let Some(id) = nonempty(&p["ID"]) else { continue };
-        if p["ID"] == status["Self"]["ID"] || p["Expired"] == true {
+        if p["ID"] == local["ID"]
+            || nonempty(&local["PublicKey"]).is_some_and(|key| p["PublicKey"] == key)
+            || addresses(p).any(|ip| ours.contains(&ip))
+            || p["Expired"] == true
+        {
             continue;
         }
-        let Some(ip) = p["TailscaleIPs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.as_str()?.parse::<IpAddr>().ok())
-            .filter(|a| is_tailnet(*a))
-            .min_by_key(|a| a.is_ipv6())
-        else {
+        let Some(ip) = addresses(p).filter(|a| is_tailnet(*a)).min_by_key(|a| a.is_ipv6()) else {
             continue;
         };
         let name = nonempty(&p["HostName"]).or_else(|| nonempty(&p["DNSName"])).unwrap_or(id);
@@ -79,10 +83,13 @@ fn parse(status: &Value) -> Result<Vec<Peer>> {
             name: name.trim_end_matches('.').to_owned(),
             os: nonempty(&p["OS"]).unwrap_or("Device").to_owned(),
             online: p["Online"] == true,
+            // TaildropTargetNoPeerAPI with no peer API is a hint, never proof. Some
+            // embedded apps have their own identity on the same physical host.
+            possible_app: p["TaildropTarget"] == 8 && p["PeerAPIURL"].as_array().is_none_or(Vec::is_empty),
             route: route(p),
         });
     }
-    list.sort_by_key(|p| (!p.online, p.name.to_lowercase(), p.id.clone()));
+    list.sort_by_key(|p| (!p.online, p.possible_app, p.name.to_lowercase(), p.id.clone()));
     Ok(list)
 }
 
@@ -141,6 +148,24 @@ mod tests {
         {
             assert!(!is_tailnet(ip.parse().unwrap()));
         }
+    }
+
+    #[test]
+    fn exclude_our_id_key_and_both_addresses_but_only_label_app_peers() {
+        let status = json!({"BackendState":"Running","Self":{"ID":"self","PublicKey":"self-key","TailscaleIPs":["100.64.0.1"]},
+            "TailscaleIPs":["fd7a:115c:a1e0::1"],"Peer":{
+                "id":{"ID":"self","TailscaleIPs":["100.64.0.2"]},
+                "key":{"ID":"b","PublicKey":"self-key","TailscaleIPs":["100.64.0.3"]},
+                "v4":{"ID":"c","TailscaleIPs":["100.64.0.1"]},
+                "v6":{"ID":"d","TailscaleIPs":["100.64.0.4","fd7a:115c:a1e0::1"]},
+                "app":{"ID":"app","Online":true,"TaildropTarget":8,"HostName":"app","TailscaleIPs":["100.64.0.5"]},
+                "vps":{"ID":"vps","Online":true,"HostName":"vps","TailscaleIPs":["100.64.0.6"]}}});
+        let peers = parse(&status).unwrap();
+        assert_eq!(peers.len(), 2);
+        assert_eq!(peers[0].id, "vps");
+        assert!(!peers[0].possible_app);
+        assert!(peers[1].possible_app);
+        assert!(select(&peers, "app", peers[1].ip).is_ok());
     }
 
     #[test]
