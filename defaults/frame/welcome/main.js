@@ -126,7 +126,7 @@ export default class Welcome extends View {
 
   start() {
     this.done("finished");
-    if (spaces().length === 0) run("space.new");
+    if (!shared("remote.startup")?.id && spaces().length === 0) run("space.new");
   }
 
   setAppearance(value, cx) {

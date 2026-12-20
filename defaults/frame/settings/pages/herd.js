@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { MONO } from "../ui.js";
-import { hc, exec, run, updates, settings, shared, openOverlay, window } from "herdr";
+import { hc, exec, run, updates, settings, shared, setShared, openOverlay, window } from "herdr";
 
 async function herdCommand(args) {
   const r = await hc(["--json", ...args]);
@@ -203,6 +203,14 @@ export const herdPage = {
         controls.child(this.button(t, `st-add-herd-${m.name}`, "Add to herd", () => this.openMachineAdd("invite", {
           name: m.name, target: m.target, existing: true,
         })));
+      }
+      if (m.id && !m.temporary && !m.network) {
+        const selected = shared("remote.startup")?.id === m.id;
+        if (selected) controls.child(this.pill(t, "Default"));
+        else controls.child(this.button(t, "st-default-" + m.name, "Open on launch", (_e, cx) => {
+          setShared("remote.startup", { id: m.id, name: m.name });
+          cx.notify();
+        }));
       }
       if (this.olderCore(m.version, localVersion)) controls.child(this.button(t, `st-m-update-${m.name}`, "Update", (_e, cx) => this.machineAction(m.name, "update", cx)));
       for (const [action, label] of [["rename", "Rename"], ["rm", "Remove"]]) {
@@ -562,8 +570,17 @@ export const herdPage = {
       : statusDot;
     const allMachines = this.machineList ?? [];
     const remote = allMachines.filter(m => !m.temporary && (herdEnabled() || !m.network));
+    const saved = shared("remote.startup");
+    const current = saved?.id && remote.find(m => m.id === saved.id);
+    const startup = saved?.id ? [this.row(t, "Open on launch",
+      (current?.name ?? saved.name) + (this.machineList && !current ? " · Missing" : " · Wait for this machine even when offline"),
+      this.button(t, "st-default-clear", "Clear default", (_e, cx) => {
+        setShared("remote.startup", null);
+        cx.notify();
+      }))] : [];
     if (!herdEnabled()) {
       const plainRows = [
+        ...startup,
         this.row(t, "This computer", localAbout, localControl).id("st-local-machine"),
         ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
         ...remote.map(m => this.machineRow(t, m, version)),
@@ -592,6 +609,7 @@ export const herdPage = {
           .when(pendingRestart, el => el.child("· Restart to switch to " + (selectedWsl ?? "Windows")))))
       .child(div().flex_none().child(localControl));
     const rows = [
+      ...startup,
       localRow,
       ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
       ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your herd", div())),
