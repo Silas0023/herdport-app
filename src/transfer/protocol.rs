@@ -150,7 +150,9 @@ impl Reply {
         ensure!(n > 0 && (n as usize) <= body.0.len() / 12, "Invalid SFTP name count");
         let mut entries = Vec::new();
         for _ in 0..n {
-            let name = std::str::from_utf8(body.string()?).context("A server file name is not valid UTF-8")?.to_owned();
+            // An empty name cannot be a path component. Preserve that distinction
+            // rather than replacing undecodable bytes with a real file's name.
+            let name = std::str::from_utf8(body.string()?).unwrap_or_default().to_owned();
             let _longname = body.string()?;
             let info = body.info()?;
             entries.push(Entry { name, info });
@@ -253,5 +255,7 @@ mod tests {
         assert_eq!(names[0].info.size, Some(9_000_000_000));
         assert_eq!(names[0].info.modified, Some(4));
         assert_eq!(names[1].info.kind, Kind::Folder);
+        let unrepresentable = Packet::new(NAME).int(1).string([0xff]).string("").int(0);
+        assert!(reply(unrepresentable).names().unwrap()[0].name.is_empty());
     }
 }

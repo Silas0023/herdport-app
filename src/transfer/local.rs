@@ -50,8 +50,7 @@ pub fn stat(path: &str) -> Result<Option<Info>> {
 pub fn entries(path: &str, mut visit: impl FnMut(Entry) -> Result<()>) -> Result<()> {
     for item in fs::read_dir(path)? {
         let item = item?;
-        let name =
-            item.file_name().into_string().map_err(|_| anyhow::anyhow!("A local file name cannot be displayed as UTF-8."))?;
+        let name = item.file_name().into_string().unwrap_or_default();
         let info = match item.metadata() {
             Ok(m) => metadata(&m),
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,

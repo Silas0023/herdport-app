@@ -1,7 +1,7 @@
 //! Build a checked manifest before making any changes. Individual files are
 //! committed from an exclusive sibling temporary, never written in place.
 use super::{
-    Kind,
+    Info, Kind,
     jobs::Job,
     local,
     paths::Syntax,
@@ -58,21 +58,26 @@ fn alternate(name: &str, folder: bool, i: u32) -> String {
     format!("{stem} ({i}){ext}")
 }
 
-fn target(dir: &mut Store, parent: &str, node: &Node, conflict: Conflict) -> Result<Option<String>> {
+struct Target {
+    path: String,
+    previous: Option<Info>,
+}
+
+fn target(dir: &mut Store, parent: &str, node: &Node, conflict: Conflict) -> Result<Option<Target>> {
     let syntax = dir.syntax();
     let path = syntax.child(parent, &node.name)?;
-    let Some(existing) = dir.stat(&path)? else { return Ok(Some(path)) };
+    let Some(existing) = dir.stat(&path)? else { return Ok(Some(Target { path, previous: None })) };
     if conflict == Conflict::Keep {
         for i in 2..=1000 {
             let next = syntax.child(parent, &alternate(&node.name, node.info.kind == Kind::Folder, i))?;
             if dir.stat(&next)?.is_none() {
-                return Ok(Some(next));
+                return Ok(Some(Target { path: next, previous: None }));
             }
         }
         bail!("Cannot choose a free name for {path}.");
     }
     if node.info.kind == Kind::Folder && existing.kind == Kind::Folder {
-        return Ok(Some(path));
+        return Ok(Some(Target { path, previous: Some(existing) }));
     }
     if conflict == Conflict::Skip {
         return Ok(None);
@@ -81,15 +86,11 @@ fn target(dir: &mut Store, parent: &str, node: &Node, conflict: Conflict) -> Res
         node.info.kind == Kind::File && existing.kind == Kind::File,
         "Cannot replace a folder, link or special file: {path}"
     );
-    Ok(Some(path))
+    Ok(Some(Target { path, previous: Some(existing) }))
 }
 
-fn copy_file(job: &Job, src: &mut Store, dst: &mut Store, node: &Node, dir: &str, to: &str) -> Result<()> {
-    let previous = dst.stat(to)?;
-    ensure!(
-        previous.as_ref().is_none_or(|m| job.spec.conflict == Conflict::Replace && m.kind == Kind::File),
-        "Destination appeared during transfer: {to}."
-    );
+fn copy_file(job: &Job, src: &mut Store, dst: &mut Store, node: &Node, dir: &str, target: &Target) -> Result<()> {
+    let to = &target.path;
     ensure!(src.stat(&node.path)?.as_ref() == Some(&node.info), "Source has changed. Refresh before retrying.");
     let temp = part(dst.syntax(), dir)?;
     let mut created = false;
@@ -110,8 +111,8 @@ fn copy_file(job: &Job, src: &mut Store, dst: &mut Store, node: &Node, dir: &str
             _ => bail!("Choose one local and one remote folder."),
         }
         job.check()?;
-        ensure!(dst.stat(to)? == previous, "Destination changed during transfer: {to}");
-        dst.rename(&temp, to, previous.is_some())
+        ensure!(dst.stat(to)? == target.previous, "Destination changed during transfer: {to}");
+        dst.rename(&temp, to, target.previous.is_some())
     })();
     if let Err(e) = result {
         if created && let Err(cleanup) = dst.remove(&temp, false) {
@@ -158,6 +159,7 @@ pub fn run(job: &Job) -> Result<()> {
     }
     job.begin(nodes.len(), total);
     let mut targets: Vec<Option<String>> = Vec::with_capacity(nodes.len());
+    let mut checked = None;
     for node in &nodes {
         job.item(&node.path)?;
         let parent = match node.parent {
@@ -166,20 +168,22 @@ pub fn run(job: &Job) -> Result<()> {
         };
         let chosen = match (parent, node.info.kind) {
             (Some(dir), Kind::File | Kind::Folder) => {
+                let from = src.syntax().split(&node.path).context("A root cannot be copied")?.0;
+                if checked != Some((from, node.parent)) {
+                    dst.directory(dir)?;
+                    src.directory(from)?;
+                    checked = Some((from, node.parent));
+                }
                 if let Some(to) = target(&mut dst, dir, node, spec.conflict)? {
                     if node.info.kind == Kind::Folder {
-                        match dst.stat(&to)? {
-                            None => dst.mkdir(&to).with_context(|| format!("Cannot create {to}"))?,
-                            Some(m) => ensure!(
-                                m.kind == Kind::Folder && spec.conflict != Conflict::Keep,
-                                "Destination changed: {to}"
-                            ),
+                        if to.previous.is_none() {
+                            dst.mkdir(&to.path).with_context(|| format!("Cannot create {}", to.path))?;
                         }
                     } else {
                         copy_file(job, &mut src, &mut dst, node, dir, &to)
                             .with_context(|| format!("Could not transfer {}", node.path))?;
                     }
-                    Some(to)
+                    Some(to.path)
                 } else {
                     None
                 }

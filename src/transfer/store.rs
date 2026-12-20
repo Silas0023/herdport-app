@@ -80,7 +80,11 @@ impl Store {
             chain.push(parent);
             dir = parent;
         }
-        for folder in chain.into_iter().rev() {
+        chain.reverse();
+        if let Self::Remote(s) = self {
+            return s.check_directories(&chain);
+        }
+        for folder in chain {
             let info = self.stat(folder)?.with_context(|| format!("Folder not found: {folder}"))?;
             ensure!(info.kind == Kind::Folder, "Not a regular folder: {folder}. Links and junctions are not followed.");
         }
@@ -89,10 +93,8 @@ impl Store {
 
     fn entries(&mut self, dir: &str, limit: usize) -> Result<Vec<Entry>> {
         let mut entries = Vec::new();
-        let syntax = self.syntax();
         let mut add = |e: Entry| -> Result<()> {
             ensure!(entries.len() < limit, "More than {MAX_ITEMS} items. Choose a smaller folder.");
-            syntax.leaf(&e.name)?;
             entries.push(e);
             Ok(())
         };
@@ -166,9 +168,13 @@ impl Store {
             }
             if nodes[i].info.kind == Kind::Folder {
                 let path = nodes[i].path.clone();
+                // Do not descend through a folder replaced after its parent was listed.
+                self.directory(&path)?;
                 let entries = self.entries(&path, MAX_ITEMS - nodes.len()).with_context(|| format!("Cannot read {path}"))?;
                 for e in entries {
-                    let child = syntax.child(&path, &e.name)?;
+                    let child = syntax
+                        .child(&path, &e.name)
+                        .with_context(|| format!("Cannot represent a name in {path}. Select individual files."))?;
                     ensure!(seen.insert(child.clone()), "Duplicate file or overlapping selections: {child}");
                     nodes.push(Node { path: child, name: e.name, info: e.info, parent: Some(i) });
                 }
@@ -194,11 +200,18 @@ pub fn browse(action: &str, data: Value) -> Result<Value> {
     let child = |k: &str| syntax.child(&path, data[k].as_str().context("Enter a file name.")?);
     match action {
         "list" => {
-            let entries = store.entries(&path, MAX_ITEMS)?;
+            // Unknown encodings and unsafe names must not hide every other entry.
+            // Recursive operations instead fail closed in tree() before mutating anything.
+            let mut entries = store.entries(&path, MAX_ITEMS)?;
+            let count = entries.len();
+            entries.retain(|e| syntax.leaf(&e.name).is_ok());
+            let unsupported = count - entries.len();
             let parent = syntax.split(&path).map(|(parent, _)| parent);
             let drives = if peer.is_none() { local::drives() } else { vec![] };
-            return Ok(json!({"path":path,"parent":parent,"entries":entries,"drives":drives,"peer":peer,
-                "separator":if syntax==Syntax::Windows {"\\"}else{"/"}}));
+            return Ok(
+                json!({"path":path,"parent":parent,"entries":entries,"unsupported":unsupported,"drives":drives,"peer":peer,
+                "separator":if syntax==Syntax::Windows {"\\"}else{"/"}}),
+            );
         }
         "newFile" => store.touch(&child("name")?)?,
         "newFolder" => store.mkdir(&child("name")?)?,
@@ -216,7 +229,13 @@ pub fn browse(action: &str, data: Value) -> Result<Value> {
             let paths = names.iter().map(|n| syntax.child(&path, n)).collect::<Result<Vec<_>>>()?;
             let nodes = store.tree(&paths, || Ok(()))?;
             let home = syntax.path(&store.home()?)?;
-            ensure!(!nodes.iter().any(|n| n.path == home), "The home directory cannot be deleted here.");
+            ensure!(
+                !nodes.iter().any(|n| n.path == home
+                    || (peer.is_none()
+                        && cfg!(any(windows, target_os = "macos"))
+                        && n.path.to_lowercase() == home.to_lowercase())),
+                "The home directory cannot be deleted here."
+            );
             ensure!(
                 nodes.iter().all(|n| matches!(n.info.kind, Kind::File | Kind::Folder)),
                 "This selection contains links or special files. Nothing was removed."
@@ -234,8 +253,20 @@ pub fn browse(action: &str, data: Value) -> Result<Value> {
                 return Ok(json!({"fingerprint":fingerprint,"count":nodes.len(),"bytes":size}));
             }
             ensure!(data["confirm"].as_str() == Some(&fingerprint), "Selection changed. Review it again before deleting.");
+            let mut previous = None;
             for n in nodes.iter().rev() {
-                // Never call a recursive deletion primitive: remove only the reviewed items.
+                // Recheck each group of siblings before deletion. Never recursively remove
+                // a directory, even if more files have appeared since the last scan.
+                let parent = syntax.split(&n.path).context("Cannot delete a filesystem root")?.0;
+                if previous != Some(parent) {
+                    store.directory(parent)?;
+                    previous = Some(parent);
+                }
+                let current = store.stat(&n.path)?.context("Selection changed during deletion.")?;
+                ensure!(
+                    current.kind == n.info.kind && (current.kind == Kind::Folder || current == n.info),
+                    "Selection changed during deletion. Refresh before retrying."
+                );
                 store
                     .remove(&n.path, n.info.kind == Kind::Folder)
                     .with_context(|| format!("Could not delete {}. Refresh before retrying.", n.path))?;

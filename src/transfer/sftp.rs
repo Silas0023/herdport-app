@@ -162,6 +162,24 @@ impl Sftp {
         Ok(Some(reply.expect(ATTRS)?.info()?))
     }
 
+    // Validate even deep absolute paths in one round trip per window. LSTAT
+    // inspects the path component itself, including links to directories.
+    pub fn check_directories(&mut self, paths: &[&str]) -> Result<()> {
+        for chunk in paths.chunks(WINDOW) {
+            let mut pending = HashMap::new();
+            for &path in chunk {
+                pending.insert(self.send(Packet::new(LSTAT).string(path))?, path);
+            }
+            for _ in chunk {
+                let reply = self.receive()?;
+                let path = pending.remove(&reply.id).context("Unknown folder response")?;
+                let info = reply.expect(ATTRS).with_context(|| format!("Cannot inspect {path}"))?.info()?;
+                ensure!(info.kind == Kind::Folder, "Not a regular folder: {path}. Links are not followed.");
+            }
+        }
+        Ok(())
+    }
+
     pub fn entries(&mut self, path: &str, mut visit: impl FnMut(Entry) -> Result<()>) -> Result<()> {
         self.with_handle(Packet::new(OPENDIR).string(path), |s, h| {
             loop {
