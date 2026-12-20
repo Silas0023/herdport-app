@@ -110,9 +110,11 @@ pub fn write_workspace() -> std::io::Result<()> {
     for (path, bytes) in FRAME_MODS {
         let file = frame_dir().join(path);
         std::fs::create_dir_all(file.parent().unwrap())?;
-        std::fs::write(&file, bytes)?;
+        std::fs::write(&file, crate::brand::builtin(path, bytes))?;
     }
-    sync_defaults(&mods_dir(), &dir.join("installed.json"), DEFAULT_MODS)
+    let ui: Vec<_> = DEFAULT_MODS.iter().map(|(path, bytes)| (*path, crate::brand::builtin(path, bytes))).collect();
+    let shipped: Vec<_> = ui.iter().map(|(path, bytes)| (*path, bytes.as_ref())).collect();
+    sync_defaults(&mods_dir(), &dir.join("installed.json"), &shipped)
 }
 
 // Seed a shipped replacement before any view can open its store. A store the
