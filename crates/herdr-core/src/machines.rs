@@ -249,12 +249,9 @@ fn is_windows(target: &str) -> bool {
 /// Where install.ps1 puts hc, from the home folder an ssh session starts in.
 /// Not PATH: sessions riding a shared login keep the PATH from before an
 /// install. `.\` reads the same in cmd and PowerShell.
-const WINDOWS_HC: &str = r".\AppData\Local\Programs\herdr-core\herdr-core.exe";
+const WINDOWS_HC: &str = crate::brand::WINDOWS_EXE;
 
-/// The pipe to the core there: `herdr-core connect`, found on PATH, else in
-/// ~/.local/bin. On Windows, whose shell may be cmd or PowerShell, one line
-/// both read alike; the installer put hc on PATH. Never prompts: a login a
-/// person must type fails fast.
+/// Prefer no connection over attaching to another product's core on PATH.
 fn pipe(
     paths: &crate::paths::Paths,
     to: Reach,
@@ -268,8 +265,11 @@ fn pipe(
         )
     } else {
         let session = session.map(|s| format!("HC_SESSION={s} ")).unwrap_or_default();
+        let dir = crate::brand::BIN;
+        let marker = crate::brand::MARKER;
         format!(
-            "sh -c 'p=$(command -v herdr-core) || p=$HOME/.local/bin/herdr-core; [ -x \"$p\" ] || {{ echo \"{NOT_HERE}\" >&2; exit 127; }}; {session}exec \"$p\" connect'"
+            "sh -c 'd=$HOME/{dir}; p=$d/herdr-core; case $(\"$p\" --version 2>/dev/null) in \
+             *{marker}) PATH=$d:$PATH {session}exec \"$p\" connect;; *) echo \"{NOT_HERE}\" >&2; exit 127;; esac'"
         )
     };
     let options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=4"];
@@ -491,7 +491,7 @@ fn run_raw(
 }
 
 /// Copies this very hc to `target` (same OS and CPU only), swaps it in at
-/// ~/.local/bin/herdr-core (adding `hc` beside it only if there is none),
+/// its private location (adding `hc` beside it only if there is none),
 /// and restarts hc there in `session`, so terminals there keep running.
 /// Returns what the installed one says it is.
 pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) -> Result<String, RpcError> {
@@ -546,10 +546,12 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     };
     let (exe, bundled) = install_payload(&bin, &scratch.0)?;
     let n = exe.len();
+    let dir = crate::brand::BIN;
+    let marker = crate::brand::MARKER;
     let session = session.map(|s| format!("HC_SESSION={s} ")).unwrap_or_default();
     if bundled {
         let script = format!(
-            "set -e; d=$HOME/.local/bin; mkdir -p \"$d\"; t=$(mktemp -d); trap \"rm -rf \\\"$t\\\"\" EXIT; \
+            "set -e; d=$HOME/{dir}; mkdir -p \"$d\"; t=$(mktemp -d); trap \"rm -rf \\\"$t\\\"\" EXIT; \
              head -c {n} > \"$t/core.tar\"; [ $(wc -c < \"$t/core.tar\") -eq {n} ]; \
              tar -xf \"$t/core.tar\" -C \"$t\"; b=\"$t/Herdr Core.app/Contents/MacOS/herdr-core\"; \
              \"$b\" --hc-install-bundle \"$b\" \"$d/herdr-core\"; \
@@ -565,11 +567,12 @@ pub fn install(paths: &crate::paths::Paths, to: Reach, session: Option<&str>) ->
     };
     // Into a temp file beside the target, checked whole and running, then swapped.
     let script = format!(
-        "set -e; d=$HOME/.local/bin; mkdir -p $d; {guard}rm -f $d/.herdr-core.new.*; t=$d/.herdr-core.new.$$; \
-         head -c {n} > $t; [ $(($(wc -c < $t))) -eq {n} ] || {{ rm -f $t; echo \"the copy arrived incomplete\" >&2; exit 3; }}; \
-         chmod 755 $t; $t --version > /dev/null || {{ rm -f $t; echo \"this hc does not run there\" >&2; exit 4; }}; \
-         mv -f $t $d/herdr-core; command -v hc > /dev/null 2>&1 || [ -e $d/hc ] || ln -s herdr-core $d/hc; \
-         {session}$d/herdr-core server restart > /dev/null; $d/herdr-core --version"
+        "set -e; d=$HOME/{dir}; (umask 077; mkdir -p \"$d\"); {guard}t=$(mktemp \"$d/.herdr-core.new.XXXXXX\"); \
+         trap \"rm -f \\\"\\$t\\\"\" EXIT; head -c {n} > \"$t\"; \
+         [ $(wc -c < \"$t\") -eq {n} ] || {{ echo \"the copy arrived incomplete\" >&2; exit 3; }}; \
+         chmod 700 \"$t\"; case $(\"$t\" --version) in *{marker}) ;; *) echo \"wrong core build\" >&2; exit 4;; esac; \
+         mv -f \"$t\" \"$d/herdr-core\"; [ -e \"$d/hc\" ] || ln -s herdr-core \"$d/hc\"; \
+         PATH=$d:$PATH {session}\"$d/herdr-core\" server restart > /dev/null; \"$d/herdr-core\" --version"
     );
     run_there(paths, to, &format!("sh -c '{script}'"), &exe)
 }
@@ -614,8 +617,9 @@ fn install_windows(paths: &crate::paths::Paths, target: &str, session: Option<&s
     })?;
     let zip = crate::releases::fetch(&m, "windows-x86_64", &scratch.0)?;
     let script = scratch.0.join("hc-install.ps1");
-    std::fs::write(&script, include_str!("../../../distribution/install.ps1"))
-        .map_err(|e| RpcError::internal(e.to_string()))?;
+    let installer = crate::brand::windows_installer()
+        .map_err(|e| RpcError::new("install_failed", format!("no private Windows installer: {e}"), ""))?;
+    std::fs::write(&script, installer).map_err(|e| RpcError::internal(e.to_string()))?;
     std::fs::copy(&zip, scratch.0.join("hc-install.zip")).map_err(|e| RpcError::internal(e.to_string()))?;
     let mut scp = std::process::Command::new("scp");
     scp.arg("-q");

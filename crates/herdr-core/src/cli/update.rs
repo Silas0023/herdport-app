@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn version_of(path: &std::path::Path) -> Option<String> {
     let out = std::process::Command::new(path).arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
     let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && v.starts_with("hc ")).then_some(v)
+    (out.status.success() && crate::brand::is_ours(&v)).then_some(v)
 }
 
 /// A release name for `--version`: `0.1.4` (it goes into a URL).

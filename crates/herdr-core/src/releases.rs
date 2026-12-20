@@ -23,17 +23,17 @@ pub struct Target {
 }
 
 fn base() -> String {
-    std::env::var("HERDR_RELEASES_URL")
-        .unwrap_or_else(|_| "https://releases.herdr.dev".into())
-        .trim_end_matches('/')
-        .into()
+    crate::brand::releases()
 }
 
 fn unavailable(why: String) -> RpcError {
-    RpcError::new("unavailable", why, "check your connection; the releases are at releases.herdr.dev")
+    RpcError::new("unavailable", why, "check the private core release directory")
 }
 
 fn curl(url: &str, to: &Path) -> Result<(), RpcError> {
+    if let Some(path) = url.strip_prefix("file://") {
+        return std::fs::copy(path, to).map(|_| ()).map_err(|e| unavailable(format!("{path}: {e}")));
+    }
     // Quiet: our error says what failed, and piped stderr is one JSON error.
     let ok = Command::new("curl")
         .args(["-fsL", "--retry", "2", "--connect-timeout", "10", "-o"])
