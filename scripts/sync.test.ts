@@ -12,6 +12,7 @@ const state = (patch: object) => parseSessions(JSON.stringify([{ ...row, ...patc
 test("Mutagen watching needs a completed, healthy cycle on two connected endpoints", () => {
   expect(state({})).toMatchObject({ state: "synced", alpha: "/src", beta: "dev@builder:/target" });
   expect(state({ successfulCycles: 0 }).state).toBe("syncing");
+  expect(state({ alpha: { ...endpoint, scanned: false } }).state).toBe("syncing");
   for (const status of ["scanning", "staging-beta", "reconciling", "transitioning", "saving"]) {
     expect(state({ status }).state).toBe("syncing");
   }

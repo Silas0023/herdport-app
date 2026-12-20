@@ -43,7 +43,8 @@ function session(s) {
     : !connected ? "offline"
     : files.size || excluded ? "conflict"
     : problem || s.status.startsWith("halted-") || s.status === "unknown" ? "error"
-    : s.status === "watching" && s.successfulCycles > 0 ? "synced" : "syncing";
+    : s.status === "watching" && s.successfulCycles > 0 && s.alpha.scanned !== false && s.beta.scanned !== false
+      ? "synced" : "syncing";
   return { id, name: s.name || id, alpha, beta, state, status: s.status, problem,
     files: [...files].sort(), excluded, connected };
 }
@@ -100,7 +101,11 @@ export async function control(host, owner, id, action, live) {
   const after = await inspect(host, owner.on, owner.id);
   const next = selectSession(after, id);
   // A zero exit status means a cycle finished. That cycle may have conflicts.
-  if (next.id !== id || (action === "flush" && next.state !== "synced")) {
+  if (next.id !== id || fresh.path !== after.path) throw new Error("会话或 Mutagen 已更改，请刷新");
+  if ((action === "pause" && next.state !== "paused") || (action === "resume" && next.state === "paused")) {
+    throw new Error("暂停状态未更新，请刷新");
+  }
+  if (action === "flush" && next.state !== "synced") {
     throw new Error("未确认同步完成 · " + states[next.state] + (next.files.length ? " · " + next.files[0] : ""));
   }
   return after;
