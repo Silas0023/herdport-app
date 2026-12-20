@@ -994,7 +994,8 @@ impl AppWindow {
             mods::set_shared("space.colors".into(), c);
         }
         let first_install = mods::shared("frame.welcomed").is_none();
-        crate::update_notes::started(first_install);
+        // A private build without its own release source has no update range or spotlights.
+        if crate::brand::UPDATES.is_some() { crate::update_notes::started(first_install); }
         // A saved machine takes precedence over onboarding and release notes.
         if first_install && !w.startup.active() {
             cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
@@ -4745,7 +4746,7 @@ impl AppWindow {
             Request::Run { name, args } => self.run(&name, args, window, cx),
             Request::OpenOverlay { id, spec } => self.open_overlay(id, spec, window, cx),
             Request::CloseOverlay { id } => self.close_overlay(&id, window, cx),
-            Request::SetWindowTitle(title) => window.set_window_title(title.as_deref().unwrap_or("Herdr")),
+            Request::SetWindowTitle(title) => window.set_window_title(title.as_deref().unwrap_or(crate::brand::DISPLAY)),
             Request::SetBadge(text) => crate::badge::set(text.as_deref()),
             Request::SystemNotify(notification) => cx.show_system_notification(notification),
             Request::WithdrawSystemNotification(tag) => cx.dismiss_system_notification(&tag).detach(),
@@ -9634,7 +9635,7 @@ export default class Probe extends View {
             cx.window_title()
         };
         assert_eq!(title(json!("acorn"), cx).as_deref(), Some("acorn"));
-        assert_eq!(title(json!(null), cx).as_deref(), Some("Herdr"));
+        assert_eq!(title(json!(null), cx).as_deref(), Some(crate::brand::DISPLAY));
     }
 
     include!("window/pane_size_tests.rs");
