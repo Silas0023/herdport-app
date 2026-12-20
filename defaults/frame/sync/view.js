@@ -1,5 +1,6 @@
 import { div, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, Input } from "gpui-base";
+import { configPath } from "./build.js";
 import { states } from "./mutagen.js";
 
 const line = (gap = 8) => h_flex().items_center().gap(gap);
@@ -107,14 +108,73 @@ function sessions(v, t) {
     .children(v.owners.map((owner, i) => group(v, t, owner, i)));
 }
 
+const sample = JSON.stringify({
+  machine: "mac", cwd: "/Users/me/project", argv: ["make", "test"],
+  flush: { on: null, session: "my-project" },
+}, null, 2);
+
+function project(v, t) {
+  const plan = v.plan;
+  const page = v_flex().gap(14).flex_none()
+    .child(line().flex_wrap().child(note(t, "项目所在机器"))
+      .children(v.machines().map((on, i) => button(t, "source-" + i, on || v.local,
+        !v.busy && (cx => v.project(on, cx)), on === v.peer))))
+    .child(line()
+      .child(grow().child(v.busy ? note(t, visible(v.root.value())) :
+        Input.new(v.root).w_full().h(32).px(9).items_center().rounded(6).border_1()
+          .border_color(v.focused ? t.accent : t.border).bg(t.background).text_size(13).text_color(t.foreground)))
+      .when(v.peer === null, el => el.child(button(t, "browse", "浏览…", !v.busy && (cx => v.browse(cx)))))
+      .child(button(t, "load", "读取配置", !v.busy && !v.loading && v.root.value() && (cx => v.load(cx)))));
+  if (v.loading) return page.child(line().child(spinner(t)).child(note(t, "正在读取项目配置…")));
+  if (!plan) return page
+    .child(note(t, "在项目根目录创建 " + configPath + "，也可以从 Git 子目录打开。"))
+    .child(v_flex().gap(8).p(14).rounded(9).bg(t.background).border_1().border_color(t.border)
+      .child(line().child(note(t, "示例配置")).child(grow()).child(copy(v, t, "example", sample, "复制示例")))
+      .child(div().font_family("JetBrains Mono").text_size(12).line_height("18px").child(sample)))
+    .child(note(t, "machine 填已添加的编译目标，cwd 填目标上的目录。无需同步时可删除 flush。on 为 null 表示本机。"));
+
+  const detail = (label, value) => line().items_start()
+    .child(note(t, label).w(62).flex_none())
+    .child(note(t, visible(value), t.foreground).flex_1().font_family("JetBrains Mono"));
+  const { target, spec, sync } = plan;
+  const box = v_flex().p(15).gap(11).flex_none().rounded(9).border_1().border_color(t.border).bg(t.background)
+    .child(detail("配置", (plan.source.on || v.local) + " · " + plan.path))
+    .child(detail("编译目标", target.on + " · " + target.id))
+    .child(detail("工作目录", spec.cwd))
+    .child(detail("命令参数", JSON.stringify(spec.argv)));
+  if (sync) {
+    const s = sync.session;
+    box.child(line().flex_wrap()
+      .child(button(t, "flush-first", v.flush ? "✓  编译前 Flush" : "编译前 Flush", !v.busy && !v.address && (cx => {
+        v.flush = !v.flush;
+        v.error = null;
+        cx.notify();
+      }), v.flush))
+      .child(note(t, (sync.owner.on || v.local) + " · " + spec.flush.session + (s ? " · " + states[s.state] : ""))));
+    if (s) box.child(detail("会话 ID", s.id));
+    if (sync.error) box.child(note(t, visible(sync.error), t.blocked));
+    if (!v.flush) box.child(note(t, "将跳过同步，使用目标机器上已有的文件。", t.blocked));
+  } else {
+    box.child(note(t, "未配置 Flush，使用目标机器上已有的文件。"));
+  }
+  const canRun = !v.busy && (!v.flush || sync?.session);
+  return page.child(box)
+    .child(note(t, "命令来自项目配置。请核对机器、目录和全部参数，只运行你信任的项目。"))
+    .child(line().justify_end().child(v.address
+      ? button(t, "locate", "定位终端", !v.busy && (cx => v.focusBuild(cx)), true)
+      : button(t, "run", "确认并在 " + target.on + " 编译", canRun && (cx => v.build(cx)), true)));
+}
+
 export function render(v, t) {
   return v_flex().id("sync-frame").track_focus(v.handle).size_full().min_h(0).bg(t.surface).text_color(t.foreground)
     .on_action("overlay.close", (_e, cx) => { cx.stop_propagation(); v.dismiss(); })
     .child(line().px(18).py(14).border_b(1).border_color(t.border).flex_none()
-      .child(div().text_size(17).font_semibold().child("代码同步"))
+      .child(button(t, "sessions", "代码同步", !v.busy && (cx => v.switchPage("sync", cx)), v.page === "sync"))
+      .child(button(t, "project", "到 Mac 上编译", !v.busy && (cx => v.switchPage("build", cx)), v.page === "build"))
       .child(grow())
       .child(button(t, "close", "关闭", !v.busy && (() => v.dismiss()))))
-    .child(v_flex().id("sync-content").min_h(0).flex_1().overflow_y_scrollbar().p(18).child(sessions(v, t)))
+    .child(v_flex().id("sync-" + v.page + "-content").min_h(0).flex_1().overflow_y_scrollbar().p(18)
+      .child(v.page === "build" ? project(v, t) : sessions(v, t)))
     .when(Boolean(v.busy || v.notice || v.error), el => el.child(line().flex_none().px(18).py(10).border_t(1).border_color(t.border)
       .when(Boolean(v.busy), row => row.child(spinner(t)))
       .child(note(t, visible(v.busy || v.error || v.notice), v.error ? t.blocked : t.foreground))));

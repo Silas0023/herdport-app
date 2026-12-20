@@ -134,6 +134,12 @@ export class SidebarMenu {
     } });
     return [
       command("Rename", "square-pen", "space.rename"),
+      { label: "到 Mac 上编译", icon: "terminal", action: () => {
+        const space = spaces().find(s => s.id === id);
+        closeOverlay(props().overlay);
+        if (space) openOverlay({ mod: "frame-sync", kind: "dialog", modal: true, width: 820, height: 0.82,
+          props: { page: "build", machine: space.machine, root: place(space, panes()) } });
+      } },
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },

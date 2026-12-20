@@ -53,6 +53,7 @@ const NAMED = [
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
   ["window.close", {}, "Window", "Close window", "quit"],
   ["mod.open", { name: "frame-sync" }, "App", "代码同步 · Code sync…", "mutagen flush pause resume conflict sync"],
+  ["mod.open", { page: "build", name: "frame-sync" }, "App", "到 Mac 上编译 · Build on Mac…", "project remote build run flush"],
   ["mod.open", { name: "frame-transfer" }, "App", "File transfer…", "files upload download sftp tailscale folders"],
   ["mod.open", { name: "frame-remote" }, "App", "Connect over Tailscale…", "machines ssh server vps"],
   ["app.settings", {}, "App", "Settings", "preferences options config look font theme sound"],
@@ -307,7 +308,9 @@ export default class Palette extends View {
     this.recent = [e.id, ...this.recent.filter((r) => r !== e.id)].slice(0, 20);
     localStorage.setItem("recent", JSON.stringify(this.recent));
     this.close();
-    if (e.name === "mod.clone" && !e.args.name) {
+    if (e.name === "mod.open" && e.args.name === "frame-sync" && e.args.page === "build") {
+      openOverlay({ mod: "frame-sync", kind: "dialog", modal: true, width: 820, height: 0.82, props: { page: "build" } });
+    } else if (e.name === "mod.clone" && !e.args.name) {
       openOverlay({ mod: "prompt", kind: "dialog", width: 380, props: {
         title: "Duplicate mod", hint: "Mod to copy; creates <name>-copy",
         command: { name: "mod.clone", args: {} },
