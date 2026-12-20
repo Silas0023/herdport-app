@@ -5,6 +5,7 @@ pub const DISPLAY: &str = "HerdPort";
 pub const DIR: &str = "herdport";
 pub const HOME: &str = "HERDPORT_HOME";
 pub const CONTROL: &str = "herdport.sock";
+#[cfg(target_os = "macos")]
 pub const INSTALL_CLI_LINK: bool = false;
 pub const UPDATES: Option<&str> = None;
 pub const MARKER: &str = "-herdport";
@@ -57,6 +58,33 @@ pub fn display(text: &str) -> String {
         .replace("Herdr", DISPLAY)
 }
 
+/// Only the ownership markers are different. Test sessions must never leave a keeper behind.
+pub fn keeper(script: &str) -> String {
+    if std::env::var("HC_SESSION").is_ok_and(|s| s.starts_with(TEST_PREFIX)) {
+        return "return".into();
+    }
+    script.replace("HerdrAppWslKeepAwake", &format!("{DISPLAY}AppWslKeepAwake"))
+        .replace("herdr-app-keep-awake", &format!("{DIR}-keep-awake"))
+}
+
+/// Construct Linux paths as strings because Windows PathBuf::join would insert backslashes.
+pub fn guest_candidates(home: &std::path::Path, configured: Option<&str>) -> Vec<PathBuf> {
+    let home = home.to_string_lossy();
+    let mut candidates = Vec::new();
+    if let Some(path) = configured {
+        if let Some(rest) = path.strip_prefix("~/") {
+            candidates.push(PathBuf::from(format!("{home}/{rest}")));
+        } else if path.starts_with('/') {
+            candidates.push(PathBuf::from(path));
+        }
+    }
+    let installed = PathBuf::from(format!("{home}/{BIN_DIR}/herdr-core"));
+    if !candidates.contains(&installed) {
+        candidates.push(installed);
+    }
+    candidates
+}
+
 pub fn private_version(v: &str) -> bool {
     v.starts_with("hc ") && v.ends_with(MARKER)
 }
@@ -72,6 +100,14 @@ mod tests {
         }
         assert_eq!(session(None), SESSION);
         assert_eq!(session(Some("test-herdport-smoke".into())), "test-herdport-smoke");
+    }
+
+    #[test]
+    fn guest_discovery_never_probes_a_command_on_path() {
+        let home = std::path::Path::new("/home/test with spaces");
+        let fallback = PathBuf::from(format!("{}/{BIN_DIR}/herdr-core", home.display()));
+        assert_eq!(guest_candidates(home, Some("hc")), [fallback.clone()]);
+        assert_eq!(guest_candidates(home, Some("~/private/hc")), [home.join("private/hc"), fallback]);
     }
 
     #[test]

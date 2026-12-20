@@ -386,7 +386,7 @@ try {
     $lock.Dispose()
 }
 "#;
-    let script = crate::brand::display(script);
+    let script = crate::brand::keeper(script);
     let script = base64::engine::general_purpose::STANDARD
         .encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
     if let Err(error) = crate::spawn::command("powershell.exe")
@@ -493,7 +493,13 @@ fn find_core_script() -> &'static str {
 
 /// Finds `herdr-core` (`hc`) inside the active WSL distribution.
 pub fn find_core(configured: Option<&str>) -> Result<Option<PathBuf>, String> {
-    probe_core(OsStr::new(configured.unwrap_or("")), "find").map(|bin| bin.map(PathBuf::from))
+    let home = environment()?.home;
+    for path in crate::brand::guest_candidates(&home, configured) {
+        if version(&path)?.is_some() {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
 }
 
 fn probe_core(candidate: &OsStr, mode: &str) -> Result<Option<String>, String> {
@@ -520,19 +526,36 @@ fn core_probe_result(out: &Output) -> Result<Option<String>, String> {
 
 /// Checks a guest binary without allowing an unbounded WSL version probe.
 pub fn version(bin: &Path) -> Result<Option<String>, String> {
-    probe_core(bin.as_os_str(), "version")
+    Ok(probe_core(bin.as_os_str(), "version")?.filter(|v| crate::brand::private_version(v)))
 }
 
-/// Installs the Linux `herdr-core` release inside the active WSL distribution.
-pub fn install_core(releases: &str) -> Result<PathBuf, String> {
+const INSTALL_LOCAL: &str = r#"
+set -eu
+umask 077
+src="$1/linux-$(uname -m)"
+dir="$HOME/$2"
+mkdir -p "$dir"
+cd "$src" || exit 1
+sha256sum -c herdr-core.sha256 >/dev/null
+tmp=$(mktemp "$dir/.core.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+cp ./herdr-core "$tmp"
+chmod 700 "$tmp"
+case $("$tmp" --version) in *"$3") ;; *) echo "Wrong core build" >&2; exit 1;; esac
+if [ -e "$dir/herdr-core" ] || [ -L "$dir/herdr-core" ]; then
+    echo "A core already exists. Choose the private build explicitly." >&2
+    exit 1
+fi
+[ ! -e "$dir/hc" ] && [ ! -L "$dir/hc" ] || { echo "Private hc already exists" >&2; exit 1; }
+ln "$tmp" "$dir/herdr-core"
+ln -s herdr-core "$dir/hc"
+"#;
+
+/// Install a locally built Linux payload from the desktop app's sibling core folder.
+pub fn install_core(folder: &str) -> Result<PathBuf, String> {
     environment()?;
     let mut cmd = command("sh", None);
-    cmd.args([
-        "-c",
-        "script=$(curl -fsSL -- \"$1/core/install.sh\") && printf '%s\\n' \"$script\" | sh",
-        "sh",
-        releases,
-    ]);
+    cmd.args(["-c", INSTALL_LOCAL, "sh", folder, crate::brand::BIN_DIR, crate::brand::MARKER]);
     let out = run_wsl_timed(cmd, INSTALL_TIMEOUT)?;
     if !out.status.success() {
         let err = decode_output(&out.stderr).trim().to_owned();
@@ -542,7 +565,7 @@ pub fn install_core(releases: &str) -> Result<PathBuf, String> {
             err
         });
     }
-    probe_core(OsStr::new(""), "installed")?.map(PathBuf::from)
+    find_core(None)?
         .ok_or_else(|| "installed in WSL, but herdr-core doesn't run".into())
 }
 
