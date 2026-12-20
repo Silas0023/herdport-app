@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
-const REQUIREMENT: &str =
-    "=identifier \"dev.herdr.core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
 const LSREGISTER: &str =
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
@@ -31,17 +29,21 @@ pub fn verify(path: &Path, local: bool) -> io::Result<()> {
             &["--verify".as_ref(), "--strict".as_ref(), "-R".as_ref(), requirement.as_ref(), path.as_os_str()],
         )
     };
-    if verify(REQUIREMENT).is_ok() {
+    let id = format!("=identifier \"{}\"", crate::brand::BUNDLE_ID);
+    if let Some(team) = option_env!("HERDPORT_TEAM_ID")
+        && team.len() == 10
+        && team.chars().all(|c| c.is_ascii_alphanumeric())
+        && verify(&format!("{id} and anchor apple generic and certificate leaf[subject.OU] = \"{team}\"")).is_ok()
+    {
         return Ok(());
     }
-    // Explicit local builds can be ad-hoc, but another team's signature is never ours.
     if local {
         let out = Command::new("/usr/bin/codesign").arg("-dv").arg(path).output()?;
         if String::from_utf8_lossy(&out.stderr).lines().any(|line| line == "Signature=adhoc") {
-            return verify("=identifier \"dev.herdr.core\"");
+            return verify(&id);
         }
     }
-    Err(io::Error::other("expected Herdr's Developer ID signature (dev.herdr.core, team 2W9652Q7QR)"))
+    Err(io::Error::other(format!("expected a signed {} bundle", crate::brand::DISPLAY)))
 }
 
 struct Link {
@@ -200,7 +202,7 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     let base = if let Some(root) = bundle(dest) {
         base_directory(root).to_path_buf()
     } else {
-        home.join(".local/share/herdr-core")
+        home.join(crate::brand::MAC_ROOT)
     };
     std::fs::create_dir_all(&base)?;
     let base = base.canonicalize()?;
@@ -240,21 +242,12 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
         entries.push(dest.to_path_buf());
         let hc = dest.with_file_name("hc");
         let ours = hc.canonicalize().ok().is_some_and(|p| dest.canonicalize().ok().as_ref() == Some(&p));
-        let on_path =
-            std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("hc").exists()));
-        if ours || (hc.symlink_metadata().is_err() && !on_path) {
+        if ours || hc.symlink_metadata().is_err() {
             entries.push(hc);
         }
     } else if dest != active.join(EXECUTABLE) {
         // Aliases to active survive swaps; only migrate aliases from older layouts.
-        let mut dirs = vec![home.join(".local/bin")];
-        if let Some(dir) = std::env::var_os("HC_INSTALL_DIR") {
-            dirs.push(PathBuf::from(dir));
-        }
-        if let Some(path) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&path));
-        }
-        for dir in dirs {
+        for dir in [home.join(crate::brand::BIN)] {
             for name in ["herdr-core", "hc"] {
                 let entry = dir.join(name);
                 if entry.is_symlink() && entry.canonicalize().ok().as_deref() == Some(dest) && !entries.contains(&entry)
