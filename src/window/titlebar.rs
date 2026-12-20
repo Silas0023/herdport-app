@@ -35,6 +35,7 @@ const WIN_BUTTON: f32 = 46.0;
 
 impl AppWindow {
     pub(super) fn titlebar(&self) -> Titlebar {
+        if self.startup.active() { return Titlebar::System; }
         self.chrome.titlebar.unwrap_or_default()
     }
 

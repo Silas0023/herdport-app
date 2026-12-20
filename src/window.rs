@@ -10,6 +10,7 @@ mod floats;
 mod movable;
 mod pane_drag;
 mod pane_size;
+mod startup;
 mod titlebar;
 
 use crate::layout::{Axis, Background as Paint, Content, Divider, Fit, HeaderContent, Kind, Line, Node, PaneFrame, Size as Span};
@@ -498,6 +499,7 @@ struct LaunchView {
 }
 
 pub struct AppWindow {
+    startup: startup::Startup,
     core: Arc<Core>,
     runtime: Option<Rc<ShellRuntime>>,
     restarting_mods: bool,
@@ -651,6 +653,7 @@ impl AppWindow {
         mods::note_fonts(cx);
         let seen = std::fs::read_to_string(file("seen.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let mut w = AppWindow {
+            startup: startup::Startup::new(),
             core,
             runtime,
             restarting_mods: false,
@@ -940,6 +943,7 @@ impl AppWindow {
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
                     this.flush_documents(refresh, window, cx);
+                    this.advance_startup(window, cx);
                 }).is_err() { break; }
                 cx.background_executor().timer(Duration::from_millis(500)).await;
             }
@@ -982,7 +986,7 @@ impl AppWindow {
         w.restore_focus(window, cx);
         // The first time the app opens: the frame's welcome (it sets
         // "frame.welcomed" when you start or skip).
-        cx.defer_in(window, |this, window, cx| this.open_kept_windows(window, cx));
+        if !w.startup.active() { cx.defer_in(window, |this, window, cx| this.open_kept_windows(window, cx)); }
         // 0.1.0 kept space colors under its own word.
         if mods::shared("space.colors").is_none()
             && let Some(c) = mods::shared("project.colors")
@@ -991,9 +995,10 @@ impl AppWindow {
         }
         let first_install = mods::shared("frame.welcomed").is_none();
         crate::update_notes::started(first_install);
-        if first_install {
+        // A saved machine takes precedence over onboarding and release notes.
+        if first_install && !w.startup.active() {
             cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
-        } else if !crate::update_notes::spotlights().is_empty() {
+        } else if !w.startup.active() && !crate::update_notes::spotlights().is_empty() {
             cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
         } else {
             w.update_success = crate::update_notes::changed();
@@ -2016,6 +2021,7 @@ impl AppWindow {
     /// reload), it goes to the top dialog, else the shown agent or focused pane,
     /// else the window, where the app's keys work.
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.startup.active() { return self.focus.focus(window, cx); }
         let dialog = self.overlays.iter().rev().find(|o| o.kind.modal_keys()).map(|o| o.focus.clone());
         // A dialog whose mod already focused something inside it (its input) keeps that:
         // handing the keyboard to the frame would leave typing with nowhere to go.
@@ -2480,7 +2486,11 @@ impl AppWindow {
             if replace {
                 let on = (!machine.is_empty()).then_some(machine.as_str());
                 document.replace(&mut self.model, on);
-                if first && let Some(view) = &self.initial_view { view.apply_machine(&mut self.model, on); }
+                if first && let Some(view) = &self.initial_view {
+                    let active = self.model.active.clone();
+                    view.apply_machine(&mut self.model, on);
+                    if self.startup.selected && active.is_some() { self.model.active = active; }
+                }
                 changed = true;
             }
             if conflict {
@@ -2488,6 +2498,8 @@ impl AppWindow {
             }
         }
         if let Some(machines) = machines {
+            self.startup.observe(&machines);
+            if self.startup.active() { cx.notify(); }
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
             let states = kept().filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
@@ -3490,6 +3502,9 @@ impl AppWindow {
     }
 
     fn run_command(&mut self, name: &str, mut args: Value, person: bool, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        if self.startup.active() && !matches!(name, "app.quit" | "app.restart" | "window.close" | "window.minimize" | "window.maximize") {
+            return json!({"error":"Waiting for the startup machine. Retry or choose this computer first."});
+        }
         // A mod someone edited under 0.1.0 still says project.* / context.*.
         let current = crate::keys::current(name);
         let name = current.as_str();
@@ -4735,7 +4750,10 @@ impl AppWindow {
             Request::SystemNotify(notification) => cx.show_system_notification(notification),
             Request::WithdrawSystemNotification(tag) => cx.dismiss_system_notification(&tag).detach(),
             Request::Refresh => self.refresh_mods(cx),
-            Request::Changed => self.refresh_snapshot_mods(cx),
+            Request::Changed => {
+                self.startup.after_welcome();
+                self.refresh_snapshot_mods(cx);
+            }
             Request::Control { cmd, reply } => {
                 let mut reply = Some(reply);
                 let value = if let Some(name) = cmd.get("do").and_then(Value::as_str) {
@@ -4784,6 +4802,7 @@ impl AppWindow {
                 "layout": self.layout_name,
                 "agent": self.shown_agent(),
                 "floats": self.float_status(),
+                "startup": self.startup.status(),
                 "overlays": self.overlays.iter().map(|o| match &o.layout {
                     Some(_) => Some("layout".to_owned()),
                     None => self.copies.get(&o.slot).map(|c| c.inst.name.clone()),
@@ -6451,6 +6470,10 @@ impl Render for AppWindow {
         crate::bench::frame_start();
         crate::terminal::next_frame();
         window.set_rem_size(px(settings::ui_font_size()));
+        if self.startup.active() {
+            self.apply_titlebar(window);
+            return self.startup_screen(window, cx);
+        }
         // A terminal the person clicked into becomes the focused pane.
         let clicked = self
             .terms
@@ -6584,6 +6607,7 @@ impl Render for AppWindow {
             .children(win_tracker)
             .child(pane_drag)
             .child(crate::bench::frame_end())
+            .into_any_element()
     }
 }
 
@@ -6638,6 +6662,7 @@ fn reconcile_core_update_error(dismissed: &mut Option<String>, core: &crate::upd
 
 #[cfg(test)]
 mod tests {
+    include!("window/startup_tests.rs");
     #[test]
     fn wsl_reconnect_wait_shows_status_after_three_failures_and_caps_backoff() {
         use std::time::Duration;
