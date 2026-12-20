@@ -44,7 +44,7 @@ impl Endpoint {
         format!("{}-{id:x}", brand::DIR)
     }
 
-    fn args(&self, root: &str) -> Vec<String> {
+    pub(crate) fn args(&self, root: &str) -> Vec<String> {
         // No config includes, proxies, jump hosts, fallbacks to DNS, or password prompts.
         let mut args: Vec<_> = [
             "-T",
@@ -188,7 +188,7 @@ fn scan_key(text: &str) -> Result<(String, String)> {
     bail!("No SSH host key received. Check the address, SSH port and tailnet access rules.")
 }
 
-pub(super) fn test(endpoint: &Endpoint, approve: Option<&str>) -> Result<Value> {
+pub(super) fn test(endpoint: &Endpoint, approve: Option<&str>, files: bool) -> Result<Value> {
     let root = root()?;
     let alias = endpoint.alias();
     let (code, _, _) = script(TRUST, &[&root, &alias, ""])?;
@@ -218,6 +218,11 @@ pub(super) fn test(endpoint: &Endpoint, approve: Option<&str>) -> Result<Value> 
             ensure!(rc == 0, "Could not save this host key. Check permissions in {root}.");
         }
         _ => bail!("Invalid private host key record. Verify {root}/hosts/{alias} before connecting."),
+    }
+    if files {
+        // An SFTP-only account need not have a login shell or a remote core.
+        crate::transfer::probe(endpoint)?;
+        return Ok(json!({"kind":"ready"}));
     }
     let mut args = endpoint.args(&root);
     args.push("printf '%s\\n' ssh-ready".into());

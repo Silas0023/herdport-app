@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
 
-fn execute(program: &str, args: &[String], seconds: u64) -> Result<(i32, String, String)> {
+pub(crate) fn execute(program: &str, args: &[String], seconds: u64) -> Result<(i32, String, String)> {
     crate::mods::run_blocking(program, args, None, Duration::from_secs(seconds)).map_err(anyhow::Error::msg)
 }
 
@@ -61,7 +61,7 @@ fn machine_result(code: i32, out: &str, err: &str, via: &str, install: bool) -> 
     bail!("{}", message.chars().take(500).collect::<String>())
 }
 
-fn request(op: &str, data: Value) -> Result<Value> {
+pub(crate) fn request(op: &str, data: Value) -> Result<Value> {
     match op {
         "devices" => return Ok(json!({"peers":tailnet::list()?, "display":brand::DISPLAY})),
         "key" => return ssh::keys(false),
@@ -74,7 +74,7 @@ fn request(op: &str, data: Value) -> Result<Value> {
     let peers = tailnet::list()?;
     let peer = endpoint.resolve(&peers)?;
     if op == "test" {
-        let mut result = ssh::test(&endpoint, data["fingerprint"].as_str())?;
+        let mut result = ssh::test(&endpoint, data["fingerprint"].as_str(), data["files"] == true)?;
         if result["kind"] == "ready" {
             let route = tailnet::list().ok().and_then(|ps| endpoint.resolve(&ps).ok()).unwrap_or(peer).route;
             result["route"] = json!(route);
@@ -87,25 +87,6 @@ fn request(op: &str, data: Value) -> Result<Value> {
     let args = add_args(&endpoint, &root, name, install)?;
     let (code, out, err) = execute("hc", &args, if install { 300 } else { 45 })?;
     machine_result(code, &out, &err, &endpoint.via(&root), install)
-}
-
-pub(crate) fn call(
-    op: String,
-    data: Value,
-) -> impl std::future::Future<Output = Result<herdr_shell::HostValue, herdr_shell::HostError>> + Send {
-    let (tx, rx) = async_channel::bounded(1);
-    let work = move || {
-        let result = request(&op, data).map_err(|e| format!("{e:#}"));
-        let _ = tx.send_blocking(result);
-    };
-    #[cfg(not(test))]
-    std::thread::spawn(work);
-    #[cfg(test)]
-    work();
-    async move {
-        let result = rx.recv().await.map_err(|_| herdr_shell::HostError::new("Remote setup interrupted"))?;
-        result.map(|v| crate::mods::to_host(&v)).map_err(herdr_shell::HostError::new)
-    }
 }
 
 #[cfg(test)]

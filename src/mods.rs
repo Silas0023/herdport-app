@@ -1384,6 +1384,24 @@ fn settings_frame_declarations() -> String {
     format!("{DECLARATIONS}\nexport function unavailableLayoutOptions(): unknown;")
 }
 
+fn frame_request(
+    request: fn(&str, Value) -> anyhow::Result<Value>,
+    op: String,
+    data: Value,
+) -> impl std::future::Future<Output = Result<herdr_shell::HostValue, herdr_shell::HostError>> + Send {
+    let (tx, rx) = async_channel::bounded(1);
+    let immediate = op == "jobs";
+    let work = move || {
+        let result = request(&op, data).map_err(|e| format!("{e:#}"));
+        let _ = tx.send_blocking(result);
+    };
+    if cfg!(test) || immediate { work(); } else { std::thread::spawn(work); }
+    async move {
+        let result = rx.recv().await.map_err(|_| herdr_shell::HostError::new("Request interrupted"))?;
+        result.map(|v| crate::mods::to_host(&v)).map_err(herdr_shell::HostError::new)
+    }
+}
+
 fn module(inst: Instance, copy: u64) -> HostModule {
     let reads = Rc::new(RefCell::new(LiveReads::default()));
     LIVE_READS.with_borrow_mut(|copies| {
@@ -1689,11 +1707,16 @@ fn module(inst: Instance, copy: u64) -> HostModule {
                 Ok(HostObject::new().field("tag", tag).into())
             })
         });
-    if inst.name == "frame-remote" {
-        module.async_function("remoteSetup", |a| {
-            if checking() { return Err(HostError::new("Remote setup is unavailable during check")); }
-            Ok(crate::remote::call(a.string(0)?.to_owned(), a.get(1).map(from_host).unwrap_or(Value::Null)))
-        }).declarations(format!("{DECLARATIONS}\nexport function remoteSetup(action: string, options?: unknown): Promise<any>;"))
+    if matches!(inst.name.as_str(), "frame-remote" | "frame-transfer") {
+        let (name, request): (_, fn(&str, Value) -> anyhow::Result<Value>) = if inst.name == "frame-remote" {
+            ("remoteSetup", crate::remote::request)
+        } else {
+            ("fileTransfer", crate::transfer::request)
+        };
+        module.async_function(name, move |a| {
+            if checking() { return Err(HostError::new("Desktop operations are unavailable during check")); }
+            Ok(frame_request(request, a.string(0)?.to_owned(), a.get(1).map(from_host).unwrap_or(Value::Null)))
+        }).declarations(format!("{DECLARATIONS}\nexport function {name}(action: string, options?: unknown): Promise<any>;"))
     } else if settings_frame {
         module
             .function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options))
