@@ -28,6 +28,7 @@ export default class Connect extends View {
   init(_props, cx) {
     this.handle = cx.focus_handle();
     this.handle.focus();
+    this.files = host.props?.()?.from === "transfer";
     this.query = this.field("Filter devices by name or address", true);
     this.user = this.field("SSH user");
     this.port = this.field("22");
@@ -118,9 +119,19 @@ export default class Connect extends View {
     if (!/^\d{1,5}$/.test(this.port.value().trim()) || endpoint.port < 1 || endpoint.port > 65535) {
       this.error = "Enter a port from 1 to 65535."; cx.notify(); return;
     }
-    if (!validName(name)) {
+    if (!this.files && !validName(name)) {
       this.error = "Use 1–32 lowercase letters, numbers, hyphens, dots or underscores. Start with a letter or number. Terminal IDs are reserved.";
       cx.notify(); return;
+    }
+    if (this.files && action === "open" && this.result?.kind === "ready" &&
+        this.checked === JSON.stringify({ name, endpoint })) {
+      const rest = (host.shared("transfer.profiles") ?? []).filter(p => {
+        const e = p.endpoint;
+        return e && (e.peer !== endpoint.peer || e.user !== endpoint.user || e.port !== endpoint.port);
+      });
+      host.setShared("transfer.profiles", [{ name: this.peer.name, endpoint, stamp: Date.now() }, ...rest.slice(0, 15)]);
+      this.done();
+      return;
     }
     const fingerprint = action === "trust" ? this.result?.fingerprint : null;
     const current = JSON.stringify({ name, endpoint });
@@ -131,7 +142,7 @@ export default class Connect extends View {
     const open = this.default;
     this.reset();
     this.task(cx, { test: "Testing SSH…", add: "Checking remote core…", install: "Uploading private core over SSH…" }[op], async cx => {
-      const result = await call(op, { name, endpoint, fingerprint });
+      const result = await call(op, { name, endpoint, fingerprint, files: this.files });
       if (result.kind === "added") {
         this.added = result;
         if (open) host.setShared("remote.startup", { name: result.name, id: result.id });
@@ -227,7 +238,7 @@ export default class Connect extends View {
       .child(h_flex().gap(10).items_end()
         .child(div().flex_1().min_w(0).child(label("SSH user", this.user)))
         .child(div().w(85).child(label("Port", this.port)))
-        .child(div().flex_1().min_w(0).child(label("Machine name", this.name))))
+        .when(!this.files, row => row.child(div().flex_1().min_w(0).child(label("Machine name", this.name)))))
       .when(Boolean(key), el => el.child(v_flex().gap(9).border_1().border_color(t.border).rounded(9).p(12)
         .child(h_flex().items_center().gap(7).flex_wrap()
           .child(div().flex_1().text_size(13).font_medium().child("SSH key · " + key.host))
@@ -241,11 +252,12 @@ export default class Connect extends View {
           .child(h_flex().items_center().gap(8)
             .child(div().min_w(0).flex_1().truncate().text_size(12).font_family("JetBrains Mono").tooltip(key.public).child(key.public))
             .child(this.copy(t, "Copy public key", key.public))))))
-      .child(h_flex().id("remote-default").gap(9).items_center().cursor_pointer()
+      .when(this.files, el => el.child(caption(t, "File access only. This checks SFTP without installing a remote core.")))
+      .when(!this.files, row => row.child(h_flex().id("remote-default").gap(9).items_center().cursor_pointer()
         .on_click((_e, cx) => { if (!this.busy) this.default = !this.default; cx.notify(); })
         .child(div().size(16).rounded(4).border_1().border_color(this.default ? t.accent : t.border)
           .when(this.default, el => el.bg(t.accent).child(icon("check").size(14).text_color(t.accent_foreground))))
-        .child(div().text_size(13).child("Open this machine on launch")))
+        .child(div().text_size(13).child("Open this machine on launch"))))
       .when(!busy, el => el.child(this.next(t)));
   }
 
@@ -264,9 +276,9 @@ export default class Connect extends View {
         ". This starts the remote service under your account."))
       .child(h_flex().items_center().gap(8).justify_end().child(cancel).child(action("install", "Install & add")));
     if (result?.kind === "ready") return h_flex().gap(10).items_center()
-      .child(div().flex_1().text_color(t.ansi2).text_size(13).font_medium().child("SSH connected  ·  " + route[result.route]))
+      .child(div().flex_1().text_color(t.ansi2).text_size(13).font_medium().child((this.files ? "SFTP connected  ·  " : "SSH connected  ·  ") + route[result.route]))
       .child(button(t, "retest", "Test again", (_e, cx) => this.submit(cx, "test")))
-      .child(action("add", "Add machine"));
+      .child(this.files ? action("open", "Open files") : action("add", "Add machine"));
     return h_flex().gap(10).items_center()
       .child(div().flex_1().min_w(0).child(caption(t, "Uses OpenSSH without a password prompt.")))
       .child(action("test", "Test connection"));
@@ -306,7 +318,7 @@ export default class Connect extends View {
       .on_action("overlay.close", (_e, cx) => { this.done(); cx.stop_propagation(); })
       .overflow_y_scroll().p(20).gap(15).bg(t.surface).text_color(t.foreground)
       .child(h_flex().items_center().gap(12)
-        .child(div().min_w(0).flex_1().text_size(18).font_semibold().child("Connect over Tailscale"))
+        .child(div().min_w(0).flex_1().text_size(18).font_semibold().child(this.files ? "Connect for file transfer" : "Connect over Tailscale"))
         .child(div().id("remote-close").role("button").accessibility_label("Close").size(28).rounded(7)
           .flex().items_center().justify_center().text_color(t.muted).cursor_pointer()
           .hover(s => s.bg(t.raised)).on_click(() => this.done()).child(icon("x").size(15))))

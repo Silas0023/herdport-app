@@ -25,6 +25,15 @@ fn recognize(via: &str, peers: &[Peer], root: &str) -> Option<Endpoint> {
 
 pub fn list() -> Result<Value> {
     let peers = tailnet::list()?;
+    let mut result = json!({"peers":peers, "profiles":[]});
+    match machines(&peers) {
+        Ok(profiles) => result["profiles"] = Value::Array(profiles),
+        Err(_) => result["warning"] = json!("Cannot read saved core connections. You can still connect for file access."),
+    }
+    Ok(result)
+}
+
+fn machines(peers: &[Peer]) -> Result<Vec<Value>> {
     let root = ssh::root()?;
     let (code, out, _) = remote::execute("hc", &["machine".into(), "ls".into(), "--json".into()], 12)?;
     ensure!(code == 0, "Could not read saved machines. Check the local core and refresh.");
@@ -37,11 +46,11 @@ pub fn list() -> Result<Value> {
             if m["via"] != true || m["temporary"] == true || m["network"] == true {
                 return None;
             }
-            let endpoint = recognize(m["target"].as_str()?, &peers, &root)?;
+            let endpoint = recognize(m["target"].as_str()?, peers, &root)?;
             Some(json!({"name":m["name"],"endpoint":endpoint}))
         })
         .collect::<Vec<_>>();
-    Ok(json!({"peers":peers,"profiles":profiles}))
+    Ok(profiles)
 }
 
 #[cfg(test)]

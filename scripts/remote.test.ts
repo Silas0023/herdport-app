@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("../defaults/frame/remote/main.js", import.meta.url), "utf8");
 const body = source.replace(/^import .*;\s*$/gm, "").replace("export default class Connect", "return class Connect");
 
-function setup() {
+function setup(files = false) {
   const tasks: Promise<any>[] = [];
   const timers: Function[] = [];
   const calls: any[] = [];
@@ -25,6 +25,8 @@ function setup() {
   const added = { kind: "added", name: "box", id: "core-id", version: "1.0" };
   const status: any = { ...added, state: "connected", keeps_running_after_logout: null, logout_linger_user: "dev" };
   const host = {
+    props: () => ({ from: files ? "transfer" : "settings", overlay: "test-overlay" }),
+    closeOverlay: (_id: string) => {},
     shared: (k: string) => saved[k],
     setShared: (k: string, v: any) => { saved[k] = v; },
     async hc() { return { stdout: JSON.stringify({ machines: [status] }) }; },
@@ -115,4 +117,17 @@ test("the linger hint requires a confirmed failure after the core has had time t
       expect(view.linger).toEqual(protectedState === false ? "sudo loginctl enable-linger -- dev" : undefined);
     }
   } finally { Date.now = now; }
+});
+
+test("a file-only session tests SFTP and never registers or installs a core", async () => {
+  const { view, calls, choose, submit, saved } = setup(true);
+  await choose();
+  view.name.set_value("");
+  await submit("test");
+  await submit("trust");
+  expect(calls.at(-1)[1].files).toBe(true);
+  await submit("open");
+  expect(saved["transfer.profiles"][0].endpoint.ip).toBe("100.70.1.2");
+  expect(saved["remote.startup"]).toBeUndefined();
+  expect(calls.map(c => c[0])).toEqual(["devices", "key", "test", "test"]);
 });
