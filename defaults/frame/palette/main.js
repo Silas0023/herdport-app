@@ -52,6 +52,8 @@ const NAMED = [
   ["window.minimize", {}, "Window", "Minimize window", ""],
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
   ["window.close", {}, "Window", "Close window", "quit"],
+  ["mod.open", { name: "frame-transfer" }, "App", "File transfer…", "files upload download sftp tailscale folders"],
+  ["mod.open", { name: "frame-remote" }, "App", "Connect over Tailscale…", "machines ssh server vps"],
   ["app.settings", {}, "App", "Settings", "preferences options config look font theme sound"],
   ["app.help", {}, "App", "Keys", "keybindings shortcuts help"],
   ["app.welcome", {}, "App", "Welcome", "intro start onboarding"],
