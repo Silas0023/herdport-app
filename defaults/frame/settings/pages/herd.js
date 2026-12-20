@@ -185,6 +185,8 @@ export const herdPage = {
   },
 
   machineRow(t, m, localVersion) {
+    const tail = m.via && m.target?.startsWith("ssh -T -F /dev/null ") && m.target.match(/ -p (\d+) -l ([\w.-]+) ([a-f0-9:.]+)$/);
+    const target = tail ? tail[2] + "@" + tail[3] + (tail[1] === "22" ? "" : " · port " + tail[1]) : m.target;
     const busy = this.machineBusy[m.name];
     const edit = this.machineEdit?.machine === m.name ? this.machineEdit : null;
     const state = String(m.state ?? "unknown").replace(/[_-]/g, " ");
@@ -233,8 +235,8 @@ export const herdPage = {
         .child(v_flex().flex_grow(1).flex_basis(130).min_w(0).gap(3)
           .child(h_flex().gap(6).items_center()
             .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.name))
-            .child(this.pill(t, "SSH")))
-          .child(div().text_size(12).line_height("17px").text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
+            .child(this.pill(t, tail ? "Tailscale" : "SSH")))
+          .child(div().text_size(12).line_height("17px").text_color(t.muted).child(`${target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
         .when(m.keeps_running_after_logout === false, el => el.child(div().id(`st-m-logout-${m.name}`)
           .text_color(t.danger).cursor_pointer().tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click(() => this.openMachineAdd("ssh")).child("⚠")))
@@ -350,7 +352,12 @@ export const herdPage = {
   },
 
   machineHeaderAction(t) {
-    if (!herdEnabled()) return this.primaryButton(t, "st-m-add", "+ Add a machine", () => this.openMachineAdd("ssh"));
+    if (!herdEnabled()) return h_flex().gap(8).items_center()
+      .child(this.button(t, "st-m-add", "+ Add a machine", () => this.openMachineAdd("ssh")))
+      .child(this.primaryButton(t, "st-tailnet", "Connect over Tailscale", () => {
+        this.closeWindow();
+        openOverlay({ mod: "frame-remote", kind: "dialog", modal: true, width: 660, props: { from: "settings" } });
+      }));
     const action = herdAddAction(this.herd);
     if (action === "setup") return this.primaryButton(t, "st-herd-setup", "Set up", () => this.openMachineAdd());
     return this.primaryButton(t, "st-herd-invite", "+ Add a machine", () => this.openMachineAdd(action === "invite" ? undefined : "ssh"));

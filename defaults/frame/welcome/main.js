@@ -360,7 +360,7 @@ export default class Welcome extends View {
       .gap(18)
       .child(this.title(t, "Add your other machines", herd
         ? "Set up Your herd to link your computers and phone with end-to-end encryption, or pick a host from your ssh config."
-        : "Pick a host from your ssh config. Herdr connects, installs herdr-core there if it's missing, and lists that machine in the sidebar with its own spaces."))
+        : "Choose a device on your tailnet or a host from your SSH config. Test the connection, then approve the private core installation if needed."))
       .child(
         v_flex()
           .rounded(12)
@@ -374,6 +374,11 @@ export default class Welcome extends View {
             .when(m.state === "needs_login", el => el.child(v_flex().p(12).gap(6)
               .child(div().text_size(12).text_color(t.blocked).child("needs a login: run"))
               .child(this.copyLine(t, `hc machine login ${m.name}`, `w-login-copy-${m.name}`))))))
+          .child(h_flex().id("w-add-tailnet").h(42).px(12).gap(10).items_center().cursor_pointer()
+            .text_size(13).font_medium().text_color(t.accent).hover(s => s.bg(t.hover))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click(() => run("mod.open", { name: "frame-remote" }))
+            .child(svg(W("server")).size(15)).child("Connect over Tailscale"))
           .child(
             h_flex()
               .id("w-add-machine")

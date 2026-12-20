@@ -395,6 +395,12 @@ export default class MachineAdd extends View {
   ssh(t) {
     const hosts = this.hosts ?? [];
     return v_flex().min_h(0)
+      .child(h_flex().id("ma-tailnet").p(12).gap(10).items_center().rounded(8).bg(t.control)
+        .cursor_pointer().hover(s => s.bg(t.controlHover))
+        .on_click(() => { closeOverlay(props().overlay); run("mod.open", { name: "frame-remote" }); })
+        .child(svg(I("server")).size(16).text_color(t.muted))
+        .child(div().flex_1().text_size(13).font_medium().child("Connect over Tailscale"))
+        .child(svg(I("chevron-right")).size(15).text_color(t.muted)))
       .child(div().pt(16).pb(6).text_size(11.5).font_medium().text_color(t.dim).child(hosts.length ? "From your ssh config" : "Your ssh config lists no hosts"))
       .child(
         v_flex()
@@ -410,7 +416,7 @@ export default class MachineAdd extends View {
           ),
       )
       .when(this.added.length > 0, el => el.child(v_flex().id("ma-added").max_h(280).min_h(0).overflow_y_scroll()
-        .children(this.added.map(m => this.row(t, m.target, m.name, m.target)))))
+        .children(this.added.map(m => this.row(t, m.target, m.name, m.via ? m.host : m.target)))))
       .child(div().pt(14).pb(6).text_size(11.5).font_medium().text_color(t.dim).child("Or type how ssh reaches it"))
       .child(
         h_flex()

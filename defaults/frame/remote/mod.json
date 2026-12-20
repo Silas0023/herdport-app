@@ -1,0 +1,1 @@
+{ "place": "none", "title": "Connect over Tailscale", "overlay": { "kind": "dialog", "width": 660, "modal": true } }
