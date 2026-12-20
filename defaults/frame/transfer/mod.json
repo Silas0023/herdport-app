@@ -1,0 +1,5 @@
+{
+  "place": "none",
+  "title": "File transfer",
+  "overlay": { "kind": "dialog", "modal": true, "width": 0.94, "height": 0.9 }
+}
