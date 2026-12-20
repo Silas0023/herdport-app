@@ -767,11 +767,20 @@ pub(crate) fn try_color(v: &str) -> Option<Hsla> {
     parse_hex(v).or_else(|| theme().get(v).and_then(|value| parse_hex(value)))
 }
 
+pub(crate) fn first_run() -> Person {
+    Person {
+        wsl: crate::brand::WSL.map(str::to_owned),
+        telemetry: false,
+        updates: UpdateMode::Off,
+        ..Default::default()
+    }
+}
+
 /// Reads settings.json (writing the defaults if it's missing), or says why it can't be used.
 pub fn load_person() -> Result<Person, String> {
     let p = path();
     if !p.exists() {
-        let _ = crate::persist::write_atomic(&p, serde_json::to_string_pretty(&Person::default()).unwrap() + "\n");
+        let _ = crate::persist::write_atomic(&p, serde_json::to_string_pretty(&first_run()).unwrap() + "\n");
     }
     let text = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
     parse_person(&text)

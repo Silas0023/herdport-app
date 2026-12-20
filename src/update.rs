@@ -71,7 +71,7 @@ fn target() -> String {
 }
 
 fn releases() -> String {
-    std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into())
+    crate::brand::UPDATES.unwrap_or_default().to_owned()
 }
 /// The core the app runs, from its `server.status`, and a newer release waiting.
 #[derive(Clone, Default, serde::Serialize)]
@@ -151,7 +151,7 @@ fn env_disables_updates(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 pub fn disabled_by_env() -> bool {
-    *OFF_BY_ENV
+    crate::brand::UPDATES.is_none() || *OFF_BY_ENV
 }
 
 pub fn automatic_updates() -> bool {
@@ -384,10 +384,12 @@ pub fn status() -> serde_json::Value {
 }
 
 pub fn check_now() -> Result<(), &'static str> {
+    if disabled_by_env() { return Err("Updates are disabled in this build"); }
     UPDATER.check_now()
 }
 
 pub fn download() -> Result<(), &'static str> {
+    if disabled_by_env() { return Err("Updates are disabled in this build"); }
     UPDATER.download()
 }
 
@@ -873,6 +875,7 @@ fn take_update_marker(path: &Path, automatic: bool) -> Option<bool> {
 /// Cores before 0.1.5 lack `--version`: they keep their same-generation update
 /// path. A core a package manager owns is left alone.
 pub fn after_update(connected: std::sync::Arc<crate::hc::Core>) {
+    if disabled_by_env() { return; }
     let Some(update_core) = take_update_marker(&marker(), automatic_updates()) else { return };
     #[cfg(windows)]
     if let Some(root) = root() {
@@ -940,6 +943,17 @@ fn after_update_managed(status: Result<serde_json::Value, String>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_private_build_never_checks_an_upstream_release() {
+        assert!(crate::update::disabled_by_env());
+        assert!(!crate::update::automatic_updates());
+        assert!(crate::update::check_now().is_err());
+        assert!(crate::update::download().is_err());
+        let initial = crate::settings::first_run();
+        assert_eq!(initial.wsl.as_deref(), cfg!(windows).then_some("Ubuntu"));
+        assert!(!initial.telemetry);
+    }
+
     use super::*;
 
     #[cfg(unix)]
