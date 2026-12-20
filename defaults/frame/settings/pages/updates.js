@@ -102,7 +102,7 @@ export const updatesPage = {
       ])))
       .child(this.group(t, "Herdr", [
         this.row(t, version("Herdr", a.version), [app[0], staged].filter(Boolean).join(" "), h_flex().max_w_full().flex_wrap().gap(8)
-          .child(this.button(t, "st-whats-new", "What's new", () => run("app.whats_new")))
+          .when(Boolean(u.notes?.length), (el) => el.child(this.button(t, "st-whats-new", "What's new", () => run("app.whats_new"))))
           .when(Boolean(app[1]), (el) => el.child(app[1]))
           .when(Boolean(ready), (el) => el.child(action("st-app-update", "Restart to update", () => run("app.update"))))),
       ]))

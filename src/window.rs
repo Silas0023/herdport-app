@@ -5936,6 +5936,8 @@ impl AppWindow {
     }
 
     fn render_update_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Reject stale success/ready state too. This build has no release notes feed.
+        crate::brand::UPDATES?;
         let app_version = crate::update::ready();
         let app_ready = app_version.is_some();
         let success = self.update_ready.is_none() && self.update_success;

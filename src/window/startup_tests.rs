@@ -84,3 +84,24 @@ fn remote_selection(cx: &mut gpui::TestAppContext) {
     });
     assert!(events.try_recv().is_err());
 }
+
+#[test]
+fn private_build_has_no_upstream_update_prompt() {
+    in_own_process("private_update_prompt");
+}
+
+#[gpui::test]
+fn private_update_prompt(cx: &mut gpui::TestAppContext) {
+    if !running_alone("private_update_prompt") {
+        return;
+    }
+    let (view, cx) = open_window(cx, "unused", "", serde_json::json!({"id":"test","type":"row","children":[]}));
+    view.update_in(cx, |w, _, cx| {
+        assert!(crate::brand::UPDATES.is_none());
+        w.update_success = true;
+        assert!(w.render_update_pill(cx).is_none());
+        w.update_ready = Some("stale version".to_owned());
+        assert!(w.render_update_pill(cx).is_none());
+        assert!(crate::update_notes::spotlights().is_empty());
+    });
+}
