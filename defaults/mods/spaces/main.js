@@ -404,6 +404,12 @@ export default class Spaces extends View {
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
               .child(repair?.busy ? "Connecting…" : "Connect"))))
+          .child(div().id("machine-sync-" + (m ?? "local")).flex_none().p(3).rounded(4).role("button")
+            .accessibility_label("代码同步").tooltip("代码同步 · Mutagen").hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              openOverlay({ mod: "frame-sync", kind: "dialog", modal: true, width: 820, height: 0.82, props: { machine: m } });
+            }).child(svg("mods/workspace-chrome/git-compare.svg").size(13)))
           .when(connected, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))

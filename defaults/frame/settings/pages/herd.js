@@ -184,6 +184,13 @@ export const herdPage = {
     return false;
   },
 
+  syncButton(t, machine) {
+    return this.button(t, "st-sync-" + (machine ?? "local"), "代码同步", () => {
+      this.closeWindow();
+      openOverlay({ mod: "frame-sync", kind: "dialog", modal: true, width: 820, height: 0.82, props: { machine, from: "settings" } });
+    });
+  },
+
   machineRow(t, m, localVersion) {
     const tail = m.via && m.target?.startsWith("ssh -T -F /dev/null ") && m.target.match(/ -p (\d+) -l ([\w.-]+) ([a-f0-9:.]+)$/);
     const target = tail ? tail[2] + "@" + tail[3] + (tail[1] === "22" ? "" : " · port " + tail[1]) : m.target;
@@ -197,6 +204,7 @@ export const herdPage = {
     const controls = h_flex().max_w_full().flex_wrap().gap(6).items_center();
     if (busy) controls.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child(busy === "update" ? "Updating…" : busy === "rename" ? "Renaming…" : "Removing…"));
     else {
+      controls.child(this.syncButton(t, m.name));
       if (shadow) {
         if (!this.herdBusy) controls.child(this.button(t, `st-switch-${m.name}`, "Switch to herd", (_e, cx) => {
           this.herdAction(["machine", "rm", "--ssh", m.name], cx, "ssh:" + m.name);
@@ -464,6 +472,8 @@ export const herdPage = {
         .child(h_flex().gap(6).items_center().flex_wrap().text_size(11.5).text_color(t.muted)
           .child(device ? accessLabel(member) : "Your herd")
           .when(Boolean(machine?.version), el => el.child(div().font_family(MONO).child("· hc " + machine.version)))))
+      .when(!device && Boolean(machine), el => el.child(div().id("st-member-sync-" + member.key)
+        .on_click((_e, cx) => cx.stop_propagation()).child(this.syncButton(t, machine.name))))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().size(7).rounded_full().bg(member.blocked ? t.blocked : online ? t.ansi2 : t.dim))
         .child(div().text_size(11.5).text_color(t.dim).child(status))
@@ -567,14 +577,14 @@ export const herdPage = {
     const localAbout = `${activeWsl ? `WSL (${activeWsl}) · ` : ""}${connected || !hasWsl ? "Connected · " : ""}${version ? `hc ${version}` : "hc version unknown"}${pendingRestart ? ` · Restart to switch to ${selectedWsl ?? "Windows"}` : ""}`;
     const restartBtn = this.button(t, "st-wsl-restart", "Restart", () => run("app.restart"));
     const statusDot = div().w(7).h(7).rounded(4).bg(t.ansi2);
-    const localControl = hasWsl
+    const localControl = h_flex().items_center().gap(8).child(this.syncButton(t, null)).child(hasWsl
       ? h_flex()
           .gap(8)
           .items_center()
           .child(this.wslButton(t))
           .when(pendingRestart, (el) => el.child(restartBtn))
           .when(connected, (el) => el.child(statusDot))
-      : statusDot;
+      : statusDot);
     const allMachines = this.machineList ?? [];
     const remote = allMachines.filter(m => !m.temporary && (herdEnabled() || !m.network));
     const saved = shared("remote.startup");
@@ -619,7 +629,7 @@ export const herdPage = {
       ...startup,
       localRow,
       ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
-      ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your herd", div())),
+      ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your herd", this.syncButton(t, m.name))),
       ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key)
         && !ssh.some(s => s.shadows_network === m.name)).map(m => this.memberRow(t, m, remote)),
       ...ssh.map(m => this.machineRow(t, m, version)),
