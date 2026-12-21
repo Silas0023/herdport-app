@@ -1,3 +1,24 @@
+# <img src="assets/icons/herdport.png" alt="" width="44" height="44"> HerdPort
+
+> **非官方 fork**，基于 [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) 和 [herdrdev/herdr-core](https://github.com/herdrdev/herdr-core)，与 Herdr 官方无关。
+>
+> HerdPort is an independent fork. It is not affiliated with or endorsed by the upstream Herdr project.
+
+[Windows 和 macOS 安装包](https://github.com/Silas0023/HerdPort/releases/latest) · [安装和配置](https://github.com/Silas0023/HerdPort) · [配套 core 源码](https://github.com/Silas0023/herdport-core) · [构建工作流](.github/workflows/herdport-installers.yml)
+
+### 本仓库的修改
+
+- 基于 herdr-app `11ca88f`。使用独立应用图标、配置目录、终端会话和 core，关闭上游更新入口。Windows 使用 WSL Ubuntu，macOS 使用本机环境。
+- 支持选择默认远端、通过 Tailscale 向导添加机器，以及在 Windows 本地文件与远端目录之间进行双栏传输。
+- 增加 Mutagen 会话面板和按项目配置的远端构建，可在终端中查看输出和退出码。
+- 新增独立的安装包工作流和 `packaging/herdport` 脚本。安装包带有配套 core 及 Linux 离线包。
+
+保留上游版权声明和 [Apache-2.0 许可证](LICENSE)。[第三方声明](THIRD-PARTY-NOTICES) 随安装包分发。
+
+---
+
+**以下是保留的上游 README。其链接及安装命令指向官方产品。使用 HerdPort 请从本页顶部入口下载。**
+
 # Herdr
 
 Herdr is a desktop app for terminals and coding agents. Keep work in spaces, see which agents need you, and leave terminals running when you close the window.
