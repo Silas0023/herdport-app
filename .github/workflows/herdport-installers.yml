@@ -8,9 +8,9 @@ permissions:
   contents: read
 
 env:
-  # Another history, pinned in this repository by refs/tags/inputs/core-55fed3694ef6.
+  # Another history, pinned in this repository by refs/tags/inputs/core-e4fb23c674d0.
   # The read-only job token never needs access to a different private repository.
-  CORE_SHA: 55fed3694ef62024e39aa407a4bc7e6814baa18c
+  CORE_SHA: e4fb23c674d0fbbc6eb6a1bbd1a4b300c5cf3b74
   RUST_TOOLCHAIN: 1.95.0
   ZIG_VERSION: 0.16.0
   CARGO_INCREMENTAL: "0"
