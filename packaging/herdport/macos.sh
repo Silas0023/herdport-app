@@ -29,7 +29,7 @@ plutil -lint "$contents/Info.plist"
 universal() {
     lipo -create "inputs/native-macos-aarch64/$1" "inputs/native-macos-x86_64/$1" -output "$2"
     chmod 755 "$2"
-    lipo -verify_arch arm64 x86_64 "$2"
+    lipo "$2" -verify_arch arm64 x86_64
 }
 universal herdr-app "$contents/MacOS/HerdPort"
 universal herdr-core "stage/$bin/herdr-core"

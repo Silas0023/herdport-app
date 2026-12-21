@@ -77,6 +77,8 @@ if [[ $target == linux-* ]]; then
     fi
     file native/herdr-core
 elif [[ $target == macos-* ]]; then
-    lipo -verify_arch "$(uname -m)" "native/$app"
-    lipo -verify_arch "$(uname -m)" native/herdr-core
+    for bin in "native/$app" native/herdr-core; do
+        lipo "$bin" -verify_arch "$(uname -m)"
+        lipo "$bin" -archs
+    done
 fi
