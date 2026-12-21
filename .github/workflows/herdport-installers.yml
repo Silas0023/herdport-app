@@ -1,0 +1,139 @@
+name: HerdPort installers
+run-name: HerdPort · Windows x64 + macOS universal · ${{ github.ref_name }} # manual preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Another history, pinned in this repository by refs/tags/inputs/core-55fed3694ef6.
+  # The read-only job token never needs access to a different private repository.
+  CORE_SHA: 55fed3694ef62024e39aa407a4bc7e6814baa18c
+  RUST_TOOLCHAIN: 1.95.0
+  ZIG_VERSION: 0.16.0
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "5"
+  HERDPORT_SESSION: test-herdport-ci
+  HC_SESSION: test-herdport-ci
+
+jobs:
+  native:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64, runner: ubuntu-24.04 }
+          - { target: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { target: macos-aarch64, runner: macos-15 }
+          - { target: macos-x86_64, runner: macos-15-intel }
+          - { target: windows-x86_64, runner: windows-2022 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: ${{ runner.os != 'Linux' }}
+          persist-credentials: false
+      - name: Fingerprint native inputs
+        id: inputs
+        run: |
+          # A packaging-only change can reuse verified binaries. The tree
+          # includes submodule commits, build scripts, assets and all vendor code.
+          tree=$(git ls-tree HEAD | awk '$4!="packaging" && $4!=".github"' | git hash-object --stdin)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - name: Restore matching release binaries
+        id: binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native
+          key: hp-${{ matrix.target }}-${{ env.RUST_TOOLCHAIN }}-${{ env.ZIG_VERSION }}-${{ env.CORE_SHA }}-${{ steps.inputs.outputs.tree }}-${{ hashFiles('packaging/herdport/native.sh') }}
+      - name: Check out the pinned core
+        if: steps.binaries.outputs.cache-hit != 'true' && runner.os != 'Windows'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CORE_SHA }}
+          path: input-core
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        if: steps.binaries.outputs.cache-hit != 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: steps.binaries.outputs.cache-hit != 'true'
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Build locked release binaries
+        if: steps.binaries.outputs.cache-hit != 'true'
+        run: bash packaging/herdport/native.sh build ${{ matrix.target }}
+      - name: Check architecture, static Linux linkage and private CLI versions
+        run: bash packaging/herdport/native.sh verify ${{ matrix.target }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.target }}
+          path: native/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+          compression-level: 1
+
+  installers:
+    name: Install and verify ${{ matrix.product }}
+    needs: native
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { product: Windows-x64, runner: windows-2022, inputs: 'native-{windows,linux}-*' }
+          - { product: macOS-universal, runner: macos-15, inputs: 'native-{macos,linux}-*' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CORE_SHA }}
+          path: input-core
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ matrix.inputs }}
+          path: inputs
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Verify inputs and assemble private Linux releases
+        shell: bash
+        run: |
+          test "$(git -C input-core rev-parse HEAD)" = "$CORE_SHA"
+          python packaging/herdport/stage.py
+      - name: Package, install, check files and uninstall MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/herdport/windows.ps1 -TestInstall
+      - name: Sign locally, package and install the universal PKG
+        if: runner.os == 'macOS'
+        run: bash packaging/herdport/macos.sh --test-install
+      - name: Checksum installer
+        shell: bash
+        run: |
+          cd dist
+          python -c 'from pathlib import Path; from hashlib import sha256; (p,) = Path().glob("HerdPort-*"); Path("SHA256SUMS").write_bytes((sha256(p.read_bytes()).hexdigest() + "  " + p.name + "\n").encode())'
+          if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: HerdPort-${{ matrix.product }}
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+          compression-level: 0
