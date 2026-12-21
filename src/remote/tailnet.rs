@@ -3,7 +3,9 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub(crate) struct Peer {
@@ -56,7 +58,16 @@ fn addresses(v: &Value) -> impl Iterator<Item = IpAddr> + '_ {
 }
 
 fn parse(status: &Value) -> Result<Vec<Peer>> {
-    ensure!(status["BackendState"] == "Running", "Tailscale is not connected. Sign in on this computer and refresh.");
+    match status["BackendState"].as_str() {
+        Some("Running") => {}
+        Some("NeedsLogin") => bail!("Tailscale is signed out. Sign in on this computer and refresh."),
+        Some("NeedsMachineAuth") => bail!("This computer needs approval in Tailscale. Approve it and refresh."),
+        Some("Starting") => bail!("Tailscale is starting. Refresh in a moment."),
+        Some("Stopped" | "NoState") => bail!("Tailscale is not running. Open Tailscale, connect and refresh."),
+        Some("InUseOtherUser") => bail!("Another user is using Tailscale on this computer."),
+        Some(_) => bail!("Tailscale is not connected. Check its status on this computer and refresh."),
+        None => bail!("The Tailscale response is missing BackendState."),
+    }
     let mut list = Vec::new();
     let local = &status["Self"];
     let ours: Vec<_> = addresses(local).chain(addresses(status)).collect();
@@ -93,33 +104,103 @@ fn parse(status: &Value) -> Result<Vec<Peer>> {
     Ok(list)
 }
 
-fn executable() -> PathBuf {
+const MAC_CLI: [&str; 3] =
+    ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"];
+
+fn executables() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        // Finder's PATH is not the interactive shell's PATH.
+        return MAC_CLI.into_iter().map(PathBuf::from).filter(|p| p.is_file()).collect();
+    }
     #[cfg(windows)]
     if let Some(dir) = std::env::var_os("ProgramFiles") {
         let cli = PathBuf::from(dir).join("Tailscale").join("tailscale.exe");
         if cli.is_file() {
-            return cli;
+            return vec![cli];
         }
     }
-    #[cfg(target_os = "macos")]
-    for path in
-        ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
-    {
-        if std::path::Path::new(path).is_file() {
-            return path.into();
+    vec!["tailscale".into()]
+}
+
+fn status_command(path: &Path) -> Command {
+    let mut cmd = crate::spawn::detached_command(path);
+    if cfg!(target_os = "macos") {
+        // The app and CLI share an executable. A GUI parent has no terminal.
+        cmd.env("TAILSCALE_BE_CLI", "1");
+    }
+    cmd.args(["status", "--json"]);
+    cmd
+}
+
+fn status_json(stdout: &str) -> Result<Value> {
+    // A launcher may print a banner before the JSON. Consume one complete
+    // object, never a substring of a broken object or a second response.
+    let start = stdout.find('{').context("Tailscale did not return a JSON status object")?;
+    let status: Value = serde_json::from_str(&stdout[start..]).context("Invalid Tailscale status JSON")?;
+    ensure!(status["BackendState"].is_string(), "Unexpected Tailscale response without BackendState");
+    Ok(status)
+}
+
+fn excerpt(text: &str) -> String {
+    // Diagnostics stay in the local UI. Login links and keys can occur even
+    // in the first line of an error, before any device data.
+    static PRIVATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?i)(https?://|tskey-|privkey:|nodekey:|machinekey:)[^\s"]+"#).unwrap()
+    });
+    let prefix: String = text.chars().take(200).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if prefix.trim().is_empty() { "(empty)".into() } else { PRIVATE.replace_all(&prefix, "[redacted]").into_owned() }
+}
+
+fn discover(
+    paths: &[PathBuf],
+    mut capture: impl FnMut(Command, Duration) -> Result<(i32, String, String), String>,
+) -> Result<Vec<Peer>> {
+    ensure!(
+        !paths.is_empty(),
+        "Tailscale CLI not found. Install Tailscale or enable its CLI integration, then refresh.\nChecked {}",
+        MAC_CLI.join(", ")
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut failures = Vec::new();
+    for path in paths {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let (code, out, err) = match capture(status_command(path), remaining) {
+            Ok(output) => output,
+            Err(error) => {
+                failures.push(format!("{} (no exit code) {error}", path.display()));
+                continue;
+            }
+        };
+        let detail = || {
+            let mut message = format!("{} (exit {code})\nstdout  {}", path.display(), excerpt(&out));
+            if !err.is_empty() {
+                message.push_str(&format!("\nstderr  {}", excerpt(&err)));
+            }
+            message
+        };
+        // A real backend state is authoritative. In particular, don't switch
+        // profiles just because the selected client is stopped or signed out.
+        match status_json(&out) {
+            Ok(status) => {
+                let peers = parse(&status).map_err(|e| anyhow::anyhow!("{e:#}\n{}", detail()))?;
+                ensure!(code == 0, "Tailscale status failed. Open Tailscale and refresh.\n{}", detail());
+                return Ok(peers);
+            }
+            Err(error) if code == 0 => failures.push(format!("{error:#}\n{}", detail())),
+            Err(_) => failures.push(format!("Tailscale status failed.\n{}", detail())),
         }
     }
-    "tailscale".into()
+    bail!(
+        "Cannot read Tailscale devices. Open Tailscale, check that it is running and refresh.\n{}",
+        failures.join("\n")
+    )
 }
 
 pub(crate) fn list() -> Result<Vec<Peer>> {
-    let mut c = crate::spawn::detached_command(executable());
-    c.args(["status", "--json"]);
-    let (code, out, _) = crate::mods::capture_command(c, "tailscale", false, std::time::Duration::from_secs(10))
-        .map_err(anyhow::Error::msg)
-        .context("Cannot run the Tailscale CLI on this computer")?;
-    ensure!(code == 0, "Tailscale status failed. Open Tailscale and check that you are signed in.");
-    parse(&serde_json::from_str(&out).context("Tailscale returned invalid JSON")?)
+    discover(&executables(), |cmd, limit| crate::mods::capture_command(cmd, "tailscale", false, limit))
 }
 
 pub(crate) fn select(peers: &[Peer], id: &str, ip: IpAddr) -> Result<Peer> {
@@ -137,6 +218,113 @@ pub(crate) fn select(peers: &[Peer], id: &str, ip: IpAddr) -> Result<Peer> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn response(code: i32, out: &str, err: &str) -> Result<Vec<Peer>> {
+        discover(&[MAC_CLI[0].into()], |_, _| Ok((code, out.into(), err.into())))
+    }
+
+    #[test]
+    fn status_tolerates_banners_and_bom_but_not_truncated_or_multiple_objects() {
+        let status =
+            json!({"BackendState":"Running","Peer":{"peer":{"ID":"box","Online":true,"TailscaleIPs":["100.64.0.2"]}}});
+        let json = serde_json::to_string_pretty(&status).unwrap();
+        for prefix in ["", "\u{feff}", "Warning: old launcher\r\n\n  ", "CLI notice: "] {
+            let peers = response(0, &format!("{prefix}{json}\n"), "warning on stderr").unwrap();
+            assert_eq!(peers.len(), 1);
+            assert_eq!(peers[0].id, "box");
+        }
+        for bad in ["", "{}", "{broken", &format!("{json}\n{json}"), &format!("{json} trailing text")] {
+            assert!(response(0, bad, &json).is_err(), "{bad}");
+        }
+        assert!(response(1, &json, "failed").is_err());
+    }
+
+    #[test]
+    fn missing_cli_names_the_paths_without_spawning() {
+        let error = discover(&[], |_, _| panic!("no CLI")).unwrap_err().to_string();
+        assert!(error.contains("CLI not found"));
+        for path in MAC_CLI {
+            assert!(error.contains(path));
+        }
+    }
+
+    #[test]
+    fn a_broken_launcher_falls_back_in_order_and_never_parses_stderr() {
+        let mut tried = Vec::new();
+        let data = r#"{"BackendState":"Running"}"#;
+        let peers = discover(&MAC_CLI.map(PathBuf::from), |cmd, limit| {
+            tried.push(cmd.get_program().to_string_lossy().into_owned());
+            assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["status", "--json"]);
+            assert!(limit <= Duration::from_secs(10));
+            let forced = cmd.get_envs().any(|(key, value)| key == "TAILSCALE_BE_CLI" && value == Some("1".as_ref()));
+            assert_eq!(forced, cfg!(target_os = "macos"));
+            match tried.len() {
+                1 => Err("not executable".into()),
+                2 => Ok((0, "Use the app".into(), data.into())),
+                _ => Ok((0, data.into(), String::new())),
+            }
+        })
+        .unwrap();
+        assert_eq!(tried, MAC_CLI);
+        assert!(peers.is_empty());
+    }
+
+    #[test]
+    fn stopped_and_signed_out_clients_do_not_switch_profiles() {
+        for (state, hint) in [
+            ("NeedsLogin", "Sign in"),
+            ("Stopped", "not running"),
+            ("NoState", "not running"),
+            ("NeedsMachineAuth", "approval"),
+            ("Starting", "starting"),
+        ] {
+            let out = json!({"BackendState":state,"AuthURL":"https://example.invalid/login/private"}).to_string();
+            let error = discover(&MAC_CLI.map(PathBuf::from), |cmd, _| {
+                assert_eq!(cmd.get_program(), MAC_CLI[0]);
+                Ok((0, out.clone(), "tskey-auth-secret".into()))
+            })
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains(hint) && error.contains(MAC_CLI[0]) && error.contains("exit 0"), "{error}");
+            assert!(!error.contains("private") && !error.contains("tskey-"));
+        }
+    }
+
+    #[test]
+    fn diagnostics_bound_unicode_output_and_separate_the_streams() {
+        let text = "测".repeat(200);
+        let error = response(0, &format!("{text}not-in-preview"), "separate warning").unwrap_err().to_string();
+        assert!(error.contains(MAC_CLI[0]) && error.contains("exit 0"));
+        assert!(error.contains(&text) && !error.contains("not-in-preview"));
+        assert!(error.contains("stderr  separate warning"));
+        let down = response(7, "", "failed to connect to local tailscaled").unwrap_err().to_string();
+        assert!(down.contains("exit 7") && down.contains("stdout  (empty)") && down.contains("local tailscaled"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_cli_gets_its_own_environment_and_separate_pipes() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = std::env::temp_dir().join(format!("herdport-test-cli-{}", std::process::id()));
+        {
+            let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o700).open(&path).unwrap();
+            file.write_all(
+                br#"#!/bin/sh
+[ "$TAILSCALE_BE_CLI" = 1 ] && [ "$*" = "status --json" ] || exit 12
+echo 'Info from the launcher'
+echo '{"BackendState":"Running"}'
+echo '{"BackendState":"Stopped"}' >&2
+"#,
+            )
+            .unwrap();
+        }
+        let result = discover(std::slice::from_ref(&path), |cmd, limit| {
+            crate::mods::capture_command(cmd, "test-cli", false, limit)
+        });
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap(), Vec::new());
+    }
 
     #[test]
     fn address_ranges_exclude_public_ipv4_localhost_and_mapped_ipv6() {
