@@ -14,6 +14,30 @@ pub const TEST_PREFIX: &str = "test-herdport-";
 pub const SESSION_ENV: &str = "HERDPORT_SESSION";
 pub const APP_ID: &str = "local.herdport.app";
 pub const SESSION: &str = DIR;
+pub const ICON: &[u8] = include_bytes!("../assets/icons/herdport.png");
+
+// Also included from build.rs. Keep the paths mods request, but don't embed
+// any of the upstream logo images in the executable.
+#[allow(dead_code)]
+pub const WINDOWS_ICON: &str = "assets/icons/herdport.ico";
+
+#[allow(dead_code)]
+pub fn artwork(path: &str) -> &str {
+    match path {
+        "defaults/frame/welcome/herdr.png" => "assets/icons/herdport.png",
+        "defaults/mods/win98/art/logo.svg"
+        | "defaults/mods/win98/icons/start.svg"
+        | "defaults/mods/win98/icons/start-sm.svg"
+        | "defaults/mods/win98/icons/update.svg"
+        | "defaults/mods/win98/icons/update-sm.svg" => "assets/icons/herdport.svg",
+        "defaults/mods/win98/img/about.png" => "assets/icons/herdport-98/about.png",
+        "defaults/mods/win98/img/banner.png" => "assets/icons/herdport-98/banner.png",
+        "defaults/mods/win98/img/banner@2x.png" => "assets/icons/herdport-98/banner@2x.png",
+        "defaults/mods/win98/img/splash.png" => "assets/icons/herdport-98/splash.png",
+        _ => path,
+    }
+}
+
 pub const BIN_DIR: &str = ".local/share/herdport/bin";
 
 pub fn session(raw: Option<String>) -> String {
@@ -77,18 +101,25 @@ pub fn display(text: &str) -> String {
 /// calculated. Never rewrite user mods, JS identifiers, or the upstream cloud service.
 pub fn builtin<'a>(path: &str, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
     use std::borrow::Cow;
-    if !matches!(
-        path,
-        "workspace-chrome/main.js"
-            | "welcome/main.js"
-            | "palette/main.js"
-            | "settings/pages/updates.js"
-            | "settings/pages/alerts.js"
-            | "settings/pages/privacy.js"
-            | "settings/pages/look.js"
-            | "whatsnew/main.js"
-            | "whatsnew/release-notes.js"
-    ) {
+    let retro = path.starts_with("win98/") && path.ends_with(".js");
+    if !retro
+        && !matches!(
+            path,
+            "workspace-chrome/main.js"
+                | "menu/main.js"
+                | "feedback/main.js"
+                | "machine-add/herd.js"
+                | "settings/pages/herd.js"
+                | "welcome/main.js"
+                | "palette/main.js"
+                | "settings/pages/updates.js"
+                | "settings/pages/alerts.js"
+                | "settings/pages/privacy.js"
+                | "settings/pages/look.js"
+                | "whatsnew/main.js"
+                | "whatsnew/release-notes.js"
+        )
+    {
         return Cow::Borrowed(bytes);
     }
     let Ok(text) = std::str::from_utf8(bytes) else {
@@ -98,10 +129,10 @@ pub fn builtin<'a>(path: &str, bytes: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
     let mut start = 0;
     for (pos, _) in text.match_indices("Herdr") {
         let after = &text[pos + "Herdr".len()..];
-        if text[..pos].ends_with([' ', '"', '`'])
-            && !after.starts_with(" Cloud")
-            && !after.starts_with(" 98")
-        {
+        let before = &text[..pos];
+        let label = before.ends_with([' ', '"', '`'])
+            || (retro && (before.ends_with('(') || before.ends_with("\\n")));
+        if label && !after.starts_with(" Cloud") {
             out.push_str(&text[start..pos]);
             out.push_str(DISPLAY);
             start = pos + "Herdr".len();
@@ -179,6 +210,30 @@ mod tests {
         assert_eq!(builtin("user/main.js", js).as_ref(), js);
         let expected = format!(r#"comingFromHerdr("Welcome to {DISPLAY}", "Herdr Cloud")"#);
         assert_eq!(builtin("welcome/main.js", js).as_ref(), expected.as_bytes());
+    }
+
+    #[test]
+    fn the_window_setup_and_retro_theme_share_the_fork_mark() {
+        let from = |items: &'static [(&str, &[u8])], path: &str| {
+            items.iter().find(|(name, _)| *name == path).unwrap().1
+        };
+        let brand = from(crate::mods::FRAME_MODS, "welcome/herdr.png");
+        assert_eq!(brand, ICON);
+        assert_ne!(brand, include_bytes!("../defaults/frame/welcome/herdr.png"));
+        for path in ["win98/icons/start.svg", "win98/icons/update-sm.svg"] {
+            assert_eq!(
+                from(crate::mods::DEFAULT_MODS, path),
+                include_bytes!("../assets/icons/herdport.svg")
+            );
+        }
+        assert_eq!(
+            builtin("settings/pages/look.js", br#""Herdr 98""#).as_ref(),
+            br#""HerdPort 98""#
+        );
+        assert_eq!(
+            builtin("win98/sol.js", br#""Solitaire\nHerdr 98""#).as_ref(),
+            br#""Solitaire\nHerdPort 98""#
+        );
     }
 
     #[test]

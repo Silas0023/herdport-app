@@ -9,6 +9,10 @@
 
 use std::path::Path;
 
+#[allow(dead_code)]
+#[path = "src/brand.rs"]
+mod brand;
+
 fn walk(dir: &Path, base: &Path, root: &Path, out: &mut Vec<String>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).collect();
     entries.sort();
@@ -17,6 +21,7 @@ fn walk(dir: &Path, base: &Path, root: &Path, out: &mut Vec<String>) {
             walk(&p, base, root, out);
         } else {
             let path = p.strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/");
+            let path = brand::artwork(&path);
             println!("cargo:rerun-if-changed={path}");
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
             out.push(format!("    ({rel:?}, include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/{path}\"))),"));
@@ -34,6 +39,7 @@ fn embed(base: &Path, folder: &str, name: &str, file: &str) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=src/brand.rs");
     let base = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     embed(&base, "defaults/mods", "DEFAULT_MODS", "default_mods.rs");
     embed(&base, "defaults/icons", "DEFAULT_ICONS", "default_icons.rs");
@@ -42,7 +48,14 @@ fn main() {
     // Windows takes the window, taskbar and Start menu icon from the program file.
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rerun-if-changed=assets/icons/herdr-app.ico");
-        winresource::WindowsResource::new().set_icon("assets/icons/herdr-app.ico").compile().expect("cannot embed the icon");
+        println!("cargo:rerun-if-changed={}", brand::WINDOWS_ICON);
+        winresource::WindowsResource::new()
+            .set_icon(brand::WINDOWS_ICON)
+            .set("ProductName", brand::DISPLAY)
+            .set("FileDescription", brand::DISPLAY)
+            .set("InternalName", brand::DIR)
+            .set("OriginalFilename", &format!("{}.exe", brand::DISPLAY))
+            .compile()
+            .expect("cannot embed the icon");
     }
 }

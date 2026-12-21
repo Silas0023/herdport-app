@@ -15,7 +15,7 @@ use gpui::*;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const ICON: &[u8] = include_bytes!("../assets/icons/herdr-ui-icon-clean.png");
+const ICON: &[u8] = crate::brand::ICON;
 /// What's missing before the main window can open.
 pub enum Need {
     Install,
