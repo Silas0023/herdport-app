@@ -1,3 +1,23 @@
+# HerdPort Core
+
+> **非官方 fork**，基于 [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) 和 [herdrdev/herdr-core](https://github.com/herdrdev/herdr-core)，与 Herdr 官方无关。
+>
+> HerdPort is an independent fork. It is not affiliated with or endorsed by the upstream Herdr project.
+
+[HerdPort 安装包与使用说明](https://github.com/Silas0023/HerdPort) · [桌面端源码](https://github.com/Silas0023/herdport-app)
+
+### 本仓库的修改
+
+- 基于 herdr-core `8789776`。独立配置与状态目录、会话名、socket、macOS 标识和 launchd 服务，避免与上游实例共用运行数据。
+- 私有程序目录为 `~/.local/share/herdport/bin`。通过 SSH 安装时使用带 `-herdport` 标记的构建。跨平台部署默认读取本机离线发布缓存。
+- 保留上游 CLI、协议和自动尝试启用 linger 的行为。HerdPort 桌面安装包提供配套 core，无需运行下方上游安装脚本。
+
+保留上游版权声明和 [Apache-2.0 许可证](LICENSE)。[第三方声明](crates/herdr-core/THIRD-PARTY-NOTICES) 随安装包分发。
+
+---
+
+**以下是保留的上游 README。其链接及安装命令指向官方产品。**
+
 # herdr-core (`hc`)
 
 `hc` runs programs and coding agents in terminals that stay alive after you leave.
