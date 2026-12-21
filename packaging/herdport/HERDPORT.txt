@@ -1,0 +1,39 @@
+HerdPort | Windows x64 · macOS Universal
+
+HerdPort is an independent, modified build of Herdr. It is not an official
+Herdr release. The modified application and core use separate local storage,
+sessions and update settings. The desktop includes remote machine selection,
+Tailnet transfers, a Mutagen dashboard and remote project builds.
+BUILD.json identifies the exact source revisions used to make this package.
+
+Windows
+  Set up WSL 2 with an Ubuntu distribution named Ubuntu before first use.
+  Open HerdPort from the Start menu. If the private core is missing, choose
+  "Install local build" in setup. SSH uses the Ubuntu account and keys.
+  The MSI installs only the Windows files and a shortcut for the current user.
+  Removing the MSI keeps Ubuntu files and personal settings.
+
+macOS
+  Open ~/Applications/HerdPort.app. The package also installs the private
+  core and hc link in ~/.local/share/herdport/bin for the current user.
+  It does not replace a global hc or edit the shell profile.
+
+Remote Linux hosts
+  To enable confirmed offline deployment to a different Linux platform,
+  run the bundled helper under the same Ubuntu or macOS account as HerdPort.
+  From the folder containing this file, run
+    python3 releases/install-releases.py --check
+    python3 releases/install-releases.py --install
+  A changed private cache requires an explicit --replace after review.
+  No network connection or administrative privileges are needed for this step.
+  Check remote identities and review project build commands before execution.
+
+Upstream and notices
+  https://github.com/herdrdev/herdr-app
+  https://github.com/herdrdev/herdr-core
+  See LICENSE, THIRD-PARTY-NOTICES and the corresponding files under core/.
+  The unmodified MPL dependencies are available as source at
+  https://crates.io/crates/cbindgen/0.28.0
+  https://crates.io/crates/dwrote/0.11.5
+  https://crates.io/crates/option-ext/0.2.0
+  https://crates.io/crates/fortanix-sgx-abi/0.6.1
