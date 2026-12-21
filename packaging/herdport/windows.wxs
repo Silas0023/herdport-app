@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?define Key="Software\HerdPort\Installer" ?>
+  <?define Cache="stage\releases\core\$(var.CoreVersion)" ?>
+  <Product Id="*" UpgradeCode="1EDC2A78-D43D-43B6-802B-3E6A4607627E"
+           Name="HerdPort" Manufacturer="HerdPort Contributors" Language="1033"
+           Version="$(var.AppVersion)">
+    <Package InstallerVersion="500" InstallScope="perUser" InstallPrivileges="limited"
+             Compressed="yes" Description="HerdPort for Windows x64 with WSL Ubuntu" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of HerdPort is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Icon Id="HerdPort.ico" SourceFile="assets\icons\herdr-app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="HerdPort.ico" />
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="package-work\License.rtf" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="UserPrograms" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="HerdPort">
+            <Component Id="DesktopApp" Guid="28EEA489-5083-4760-B966-5C9BD25CFF29">
+              <File Id="HerdPortExe" Source="stage\HerdPort.exe" />
+              <File Id="BuildInfo" Source="stage\BUILD.json" />
+              <File Id="Guide" Source="stage\HERDPORT.txt" />
+              <File Id="AppLicense" Source="stage\LICENSE" />
+              <File Id="AppNotices" Source="stage\THIRD-PARTY-NOTICES" />
+              <Shortcut Id="StartMenuLink" Directory="ProgramMenuFolder" Name="HerdPort"
+                        Target="[#HerdPortExe]" WorkingDirectory="INSTALLFOLDER" Icon="HerdPort.ico" />
+              <RemoveFolder Id="RemoveApp" On="uninstall" />
+              <!-- MSI only removes empty directories, never other programs or files. -->
+              <RemoveFolder Id="RemoveEmptyPrograms" Directory="UserPrograms" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="$(var.Key)" Name="App" Type="string"
+                             Value="[INSTALLFOLDER]" KeyPath="yes" />
+            </Component>
+            <Directory Id="Core" Name="core">
+              <Component Id="CoreInfo" Guid="CC7BCC46-54C8-452F-A594-C4E7C73F7E6C">
+                <File Id="CoreLicense" Source="stage\core\LICENSE" />
+                <File Id="CoreNotices" Source="stage\core\THIRD-PARTY-NOTICES" />
+                <RemoveFolder Id="RemoveCore" On="uninstall" />
+                <RegistryValue Root="HKCU" Key="$(var.Key)" Name="Core" Type="integer" Value="1" KeyPath="yes" />
+              </Component>
+              <?foreach CPU in x86_64;aarch64 ?>
+                <?if $(var.CPU) = x86_64 ?>
+                  <?define CoreGuid="8DD48886-6AC4-47F4-8CBB-F20B0D3F28CD" ?>
+                <?else?>
+                  <?define CoreGuid="A6AC4163-2D8F-4947-B3F6-A2FFB13E971D" ?>
+                <?endif?>
+                <Directory Id="Linux_$(var.CPU)" Name="linux-$(var.CPU)">
+                  <Component Id="Guest_$(var.CPU)" Guid="$(var.CoreGuid)">
+                    <File Id="Binary_$(var.CPU)" Source="stage\core\linux-$(var.CPU)\herdr-core" />
+                    <File Id="Hash_$(var.CPU)" Source="stage\core\linux-$(var.CPU)\herdr-core.sha256" />
+                    <RemoveFolder Id="RemoveLinux_$(var.CPU)" On="uninstall" />
+                    <RegistryValue Root="HKCU" Key="$(var.Key)" Name="Guest_$(var.CPU)" Type="integer" Value="1" KeyPath="yes" />
+                  </Component>
+                </Directory>
+                <?undef CoreGuid?>
+              <?endforeach?>
+            </Directory>
+            <Directory Id="Cache" Name="releases">
+              <Component Id="CacheTool" Guid="A688F9B2-54BD-4D43-B057-25CAD7A7CA65">
+                <File Id="Tool" Source="stage\releases\install-releases.py" />
+                <File Id="Sums" Source="stage\releases\SHA256SUMS" />
+                <RemoveFolder Id="RemoveCache" On="uninstall" />
+                <RegistryValue Root="HKCU" Key="$(var.Key)" Name="Tool" Type="integer" Value="1" KeyPath="yes" />
+              </Component>
+              <Directory Id="CoreCache" Name="core">
+                <Component Id="Index" Guid="CD0CB10A-12F7-4E11-884D-558664D7737A">
+                  <File Id="Latest" Source="stage\releases\core\latest.json" />
+                  <RemoveFolder Id="RemoveIndex" On="uninstall" />
+                  <RegistryValue Root="HKCU" Key="$(var.Key)" Name="Index" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+                <Directory Id="Version" Name="$(var.CoreVersion)">
+                  <Component Id="Archives" Guid="C783CA87-77B8-457B-9D0A-389D9D5EB43A">
+                    <File Id="Manifest" Source="$(var.Cache)\manifest.json" />
+                    <File Id="TarX64" Source="$(var.Cache)\herdr-core-linux-x86_64.tar.gz" />
+                    <File Id="TarArm64" Source="$(var.Cache)\herdr-core-linux-aarch64.tar.gz" />
+                    <RemoveFolder Id="RemoveVersion" On="uninstall" />
+                    <RegistryValue Root="HKCU" Key="$(var.Key)" Name="Archives" Type="string"
+                                   Value="$(var.CoreVersion)" KeyPath="yes" />
+                  </Component>
+                </Directory>
+              </Directory>
+            </Directory>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="HerdPort" Title="HerdPort" Level="1">
+      <ComponentRef Id="DesktopApp" />
+      <ComponentRef Id="CoreInfo" />
+      <ComponentRef Id="Guest_x86_64" />
+      <ComponentRef Id="Guest_aarch64" />
+      <ComponentRef Id="CacheTool" />
+      <ComponentRef Id="Index" />
+      <ComponentRef Id="Archives" />
+    </Feature>
+  </Product>
+</Wix>
