@@ -72,6 +72,9 @@ jobs:
       - name: Build locked release binaries
         if: steps.binaries.outputs.cache-hit != 'true'
         run: bash packaging/herdport/native.sh build ${{ matrix.target }}
+      - name: Test desktop Tailscale discovery with an isolated macOS CLI fixture
+        if: matrix.target == 'macos-aarch64' && steps.binaries.outputs.cache-hit != 'true'
+        run: cargo test --locked --release -p herdr-app --bin herdr-app remote::tailnet::tests -- --test-threads=1
       - name: Check architecture, static Linux linkage and private CLI versions
         run: bash packaging/herdport/native.sh verify ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("../defaults/frame/remote/main.js", import.meta.url), "utf8");
 const body = source.replace(/^import .*;\s*$/gm, "").replace("export default class Connect", "return class Connect");
 
-function setup(files = false) {
+function setup(files = false, deviceError = "") {
   const tasks: Promise<any>[] = [];
   const timers: Function[] = [];
   const calls: any[] = [];
@@ -32,7 +32,14 @@ function setup(files = false) {
     async hc() { return { stdout: JSON.stringify({ machines: [status] }) }; },
     async remoteSetup(op: string, options: any) {
       calls.push([op, options]);
-      if (op === "devices") return { peers: [peer], display: "Test" };
+      if (op === "devices") {
+        if (deviceError) {
+          const error = deviceError;
+          deviceError = "";
+          throw new Error(error);
+        }
+        return { peers: [peer], display: "Test" };
+      }
       if (op === "key" || op === "generate") return { public: op === "key" ? "" : "public test key" };
       if (op === "test") return options.fingerprint === "verified"
         ? { kind: "ready", route: "derp" } : { kind: "trust", fingerprint: "verified" };
@@ -57,6 +64,20 @@ function setup(files = false) {
   const submit = async (op: string) => { view.submit(cx, op); await settle(); };
   return { view, cx, saved, status, timers, calls, choose, submit, settle };
 }
+
+test("a failed Tailscale probe shows its diagnostics and Refresh recovers without attempting SSH", async () => {
+  const message = "Tailscale is not running.\n/opt/homebrew/bin/tailscale (exit 1)\nstdout  (empty)\nstderr  client stopped";
+  const { view, calls, cx, settle } = setup(false, "\x60herdr.remoteSetup\x60: " + message);
+  await settle();
+  expect(view.error).toBe(message);
+  expect(view.peers).toEqual([]);
+  expect(view.busy).toBeNull();
+  view.refresh(cx);
+  await settle();
+  expect(view.error).toBeNull();
+  expect(view.peers.map((p: any) => p.id)).toEqual(["one"]);
+  expect(calls.map(c => c[0])).toEqual(["devices", "devices"]);
+});
 
 test("the wizard waits for distinct trust and install decisions", async () => {
   const { view, cx, saved, calls, choose, submit, settle } = setup();
