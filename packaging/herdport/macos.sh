@@ -55,11 +55,27 @@ pkgbuild --root stage --component-plist package-work/components.plist \
     --identifier local.herdport.installer --version "$version" --install-location / \
     package-work/HerdPort.pkg
 mkdir -p package-work/Resources
-cp assets/icons/herdport.png package-work/Resources/HerdPort.png
+# productbuild only includes referenced resources. Use the app's padded
+# 128 px icon in the lower-left corner of Installer on every page.
+python - "$contents/Resources/HerdPort.icns" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+with Path(sys.argv[1]).open("rb") as icons:
+    icons.seek(8)
+    while header := icons.read(8):
+        kind, size = struct.unpack(">4sI", header)
+        data = icons.read(size - 8)
+        if kind == b"ic07" and data.startswith(b"\x89PNG\r\n\x1a\n"):
+            Path("package-work/Resources/HerdPort.png").write_bytes(data)
+            break
+    else:
+        raise SystemExit("Missing 128 px HerdPort icon")
+PY
 cat > package-work/Resources/Welcome.html <<HTML
 <!doctype html><html lang="en"><meta charset="utf-8">
 <style>body { font: 14px -apple-system, sans-serif; line-height: 1.4; }</style>
-<img src="HerdPort.png" width="64" height="64" alt="HerdPort">
 <h2>HerdPort $APP_VERSION</h2>
 <p>This installer places HerdPort in your Applications folder and installs its
 own terminal core under <code>~/.local/share/herdport/bin</code>.</p>
@@ -70,6 +86,7 @@ cat > package-work/Distribution.xml <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <installer-gui-script minSpecVersion="2">
   <title>HerdPort $APP_VERSION</title>
+  <background file="HerdPort.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
   <welcome file="Welcome.html" mime-type="text/html"/>
   <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
   <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
@@ -80,6 +97,13 @@ cat > package-work/Distribution.xml <<XML
 XML
 pkg="dist/$PACKAGE_NAME-macOS-universal.pkg"
 productbuild --distribution package-work/Distribution.xml --package-path package-work --resources package-work/Resources "$pkg"
+
+# Verify the built product, including files outside the installation payload.
+pkgutil --expand "$pkg" package-work/expanded
+for resource in HerdPort.png Welcome.html; do
+    cmp "package-work/Resources/$resource" "package-work/expanded/Resources/$resource"
+done
+echo "Verified packaged HerdPort artwork and welcome page"
 
 if [[ ${1:-} != --test-install ]]; then exit 0; fi
 [[ $RUNNER_ENVIRONMENT == github-hosted ]]
