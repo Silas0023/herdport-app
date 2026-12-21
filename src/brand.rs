@@ -214,15 +214,22 @@ mod tests {
 
     #[test]
     fn the_window_setup_and_retro_theme_share_the_fork_mark() {
+        // The standalone CLI integration test imports this module without
+        // the GPUI host. Both harnesses can read the actual build output.
+        mod embedded {
+            include!(concat!(env!("OUT_DIR"), "/frame_mods.rs"));
+            include!(concat!(env!("OUT_DIR"), "/default_mods.rs"));
+        }
+
         let from = |items: &'static [(&str, &[u8])], path: &str| {
             items.iter().find(|(name, _)| *name == path).unwrap().1
         };
-        let brand = from(crate::mods::FRAME_MODS, "welcome/herdr.png");
+        let brand = from(embedded::FRAME_MODS, "welcome/herdr.png");
         assert_eq!(brand, ICON);
         assert_ne!(brand, include_bytes!("../defaults/frame/welcome/herdr.png"));
         for path in ["win98/icons/start.svg", "win98/icons/update-sm.svg"] {
             assert_eq!(
-                from(crate::mods::DEFAULT_MODS, path),
+                from(embedded::DEFAULT_MODS, path),
                 include_bytes!("../assets/icons/herdport.svg")
             );
         }
