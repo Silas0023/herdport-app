@@ -11,9 +11,11 @@
                   DowngradeErrorMessage="A newer version of HerdPort is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
-    <Icon Id="HerdPort.ico" SourceFile="assets\icons\herdr-app.ico" />
+    <Icon Id="HerdPort.ico" SourceFile="assets\icons\herdport.ico" />
     <Property Id="ARPPRODUCTICON" Value="HerdPort.ico" />
     <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUIBannerBmp" Value="package-work\Banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="package-work\Dialog.bmp" />
     <WixVariable Id="WixUILicenseRtf" Value="package-work\License.rtf" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">

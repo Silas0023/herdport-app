@@ -28,6 +28,11 @@ Remote Linux hosts
   No network connection or administrative privileges are needed for this step.
   Check remote identities and review project build commands before execution.
 
+Source and downloads
+  https://github.com/Silas0023/herdport-app
+  https://github.com/Silas0023/herdport-core
+  https://github.com/Silas0023/HerdPort/releases
+
 Upstream and notices
   https://github.com/herdrdev/herdr-app
   https://github.com/herdrdev/herdr-core

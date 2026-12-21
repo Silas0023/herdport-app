@@ -5,7 +5,7 @@ app=Applications/HerdPort.app
 bin=.local/share/herdport/bin
 contents="stage/$app/Contents"
 mkdir -p "$contents/MacOS" "stage/$bin" package-work
-cp assets/icons/Herdr.icns "$contents/Resources/HerdPort.icns"
+cp assets/icons/herdport.icns "$contents/Resources/HerdPort.icns"
 cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,10 +54,23 @@ version="$APP_VERSION.$GITHUB_RUN_NUMBER"
 pkgbuild --root stage --component-plist package-work/components.plist \
     --identifier local.herdport.installer --version "$version" --install-location / \
     package-work/HerdPort.pkg
+mkdir -p package-work/Resources
+cp assets/icons/herdport.png package-work/Resources/HerdPort.png
+cat > package-work/Resources/Welcome.html <<HTML
+<!doctype html><html lang="en"><meta charset="utf-8">
+<style>body { font: 14px -apple-system, sans-serif; line-height: 1.4; }</style>
+<img src="HerdPort.png" width="64" height="64" alt="HerdPort">
+<h2>HerdPort $APP_VERSION</h2>
+<p>This installer places HerdPort in your Applications folder and installs its
+own terminal core under <code>~/.local/share/herdport/bin</code>.</p>
+<p>Quit HerdPort before upgrading. This independent fork does not replace Herdr.</p>
+</html>
+HTML
 cat > package-work/Distribution.xml <<XML
 <?xml version="1.0" encoding="UTF-8"?>
 <installer-gui-script minSpecVersion="2">
   <title>HerdPort $APP_VERSION</title>
+  <welcome file="Welcome.html" mime-type="text/html"/>
   <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
   <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
   <choices-outline><line choice="main"/></choices-outline>
@@ -66,7 +79,7 @@ cat > package-work/Distribution.xml <<XML
 </installer-gui-script>
 XML
 pkg="dist/$PACKAGE_NAME-macOS-universal.pkg"
-productbuild --distribution package-work/Distribution.xml --package-path package-work "$pkg"
+productbuild --distribution package-work/Distribution.xml --package-path package-work --resources package-work/Resources "$pkg"
 
 if [[ ${1:-} != --test-install ]]; then exit 0; fi
 [[ $RUNNER_ENVIRONMENT == github-hosted ]]

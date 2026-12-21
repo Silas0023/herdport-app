@@ -5,6 +5,32 @@ Set-StrictMode -Version Latest
 $wix = if ($env:WIX) { Join-Path $env:WIX 'bin' } else { Split-Path (Get-Command candle.exe).Source }
 $msi = Join-Path $PWD "dist\$env:PACKAGE_NAME-Windows-x64.msi"
 $work = New-Item -ItemType Directory -Path 'package-work'
+# The MSI file itself has the shell's installer icon. Use the fork mark
+# inside the wizard as well as on the installed app, shortcut and Programs list.
+Add-Type -AssemblyName System.Drawing
+function New-HerdPortWizardImage([string] $Name, [int] $Height) {
+    $canvas = [Drawing.Bitmap]::new(493, $Height, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [Drawing.Graphics]::FromImage($canvas)
+    $mark = [Drawing.Image]::FromFile("$PWD\assets\icons\herdport.png")
+    try {
+        $g.Clear([Drawing.Color]::White)
+        $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        if ($Height -eq 58) {
+            $g.DrawImage($mark, 437, 5, 48, 48)
+        } else {
+            $strip = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(220, 246, 249))
+            try { $g.FillRectangle($strip, 0, 0, 162, $Height) } finally { $strip.Dispose() }
+            $g.DrawImage($mark, 33, 42, 96, 96)
+        }
+        $canvas.Save("$work\$Name.bmp", [Drawing.Imaging.ImageFormat]::Bmp)
+    } finally {
+        $mark.Dispose()
+        $g.Dispose()
+        $canvas.Dispose()
+    }
+}
+New-HerdPortWizardImage 'Banner' 58
+New-HerdPortWizardImage 'Dialog' 312
 $license = [IO.File]::ReadAllText("$PWD\LICENSE").Replace('\', '\\').Replace('{', '\{').Replace('}', '\}')
 $license = $license -replace '\r?\n', '\par '
 $intro = 'HerdPort installs for this user only. WSL 2 with Ubuntu is required. Close HerdPort before upgrading.'

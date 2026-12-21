@@ -56,6 +56,13 @@ def check_core(src, revision, expected):
     require((src / "core-version").read_text().strip() == expected, f"Wrong version in {src}")
 
 
+def check_artwork(exe):
+    require(Path("assets/icons/herdport.png").read_bytes() in exe, "HerdPort window artwork missing")
+    for old in ("assets/icons/herdr-ui-icon-clean.png", "defaults/frame/welcome/herdr.png",
+                "defaults/mods/win98/img/splash.png"):
+        require(Path(old).read_bytes() not in exe, f"Unexpected upstream artwork from {old}")
+
+
 def assemble(windows, revision, core_revision, run):
     root = Path("stage")
     root.mkdir()
@@ -72,11 +79,14 @@ def assemble(windows, revision, core_revision, run):
         require(exe[:2] == b"MZ" and b"HERDPORT_HOME" in exe and b"HERDPORT_LOOP_TEST" not in exe
                 and b"HERDPORT_TEST_BRIDGE" not in exe, "Wrong Windows build")
         require(exe[int.from_bytes(exe[60:64], "little"):][:6] == b"PE\0\0\x64\x86", "Expected x64 PE")
+        check_artwork(exe)
         (payload / "HerdPort.exe").write_bytes(exe)
         build["app"]["sha256"] = sha(exe)
     else:
         for arch in ARCHES:
-            check_core(Path("inputs/native-macos-" + arch), core_revision, core_version)
+            src = Path("inputs/native-macos-" + arch)
+            check_core(src, core_revision, core_version)
+            check_artwork((src / "herdr-app").read_bytes())
 
     core = payload / "core"
     core.mkdir()
